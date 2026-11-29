@@ -71,6 +71,7 @@ export default async function AdminPage({
           slug: t.slug,
           isActive: t.isActive,
           aiAgentsEnabled: t.aiAgentsEnabled,
+          socialModuleEnabled: Boolean((t as any).socialModuleEnabled),
           logoUrl: t.logoUrl || null,
           whatsapp: t.whatsapp || owner?.phone || '',
           consultationPrice: t.consultationPrice,

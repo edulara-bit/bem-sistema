@@ -196,6 +196,27 @@ export async function toggleTenantAiAccessAction(tenantId: string, aiAgentsEnabl
   }
 }
 
+export async function toggleTenantSocialAccessAction(
+  tenantId: string,
+  socialModuleEnabled: boolean
+) {
+  try {
+    await requireSuperAdmin();
+    await prisma.tenant.update({
+      where: { id: tenantId },
+      data: { socialModuleEnabled },
+    });
+    revalidatePath('/admin');
+    revalidatePath('/', 'layout');
+    return { success: true };
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'Erro ao alterar permissão de Redes Sociais.',
+    };
+  }
+}
+
 export async function toggleTenantActiveStatusAction(tenantId: string, isActive: boolean) {
   try {
     const admin = await requireSuperAdmin();

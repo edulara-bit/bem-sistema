@@ -14,6 +14,7 @@ interface AppShellProps {
     plan: string;
     isActive?: boolean;
     aiAgentsEnabled?: boolean;
+    socialModuleEnabled?: boolean;
     logoUrl?: string | null;
   } | null;
   isSuperAdmin?: boolean;
@@ -79,6 +80,7 @@ export function AppShell({
   }
 
   const aiEnabled = Boolean(tenant?.aiAgentsEnabled || isSuperAdmin);
+  const socialEnabled = Boolean(tenant?.socialModuleEnabled || isSuperAdmin);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FBF9F5] text-[#222924]">
@@ -95,13 +97,18 @@ export function AppShell({
           tenantName={tenant?.name}
           isSuperAdmin={isSuperAdmin}
           aiAgentsEnabled={aiEnabled}
+          socialModuleEnabled={socialEnabled}
         />
         <main className="flex-1 min-w-0 p-4 lg:p-8 w-full max-w-6xl mx-auto pb-24 md:pb-8">
           {children}
         </main>
       </div>
 
-      <MobileBottomNav isSuperAdmin={isSuperAdmin} aiAgentsEnabled={aiEnabled} />
+      <MobileBottomNav
+        isSuperAdmin={isSuperAdmin}
+        aiAgentsEnabled={aiEnabled}
+        socialModuleEnabled={socialEnabled}
+      />
     </div>
   );
 }

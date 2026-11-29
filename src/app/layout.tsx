@@ -52,6 +52,7 @@ export default async function RootLayout({
                   plan: tenant.plan,
                   isActive: tenant.isActive,
                   aiAgentsEnabled: Boolean(tenant.aiAgentsEnabled || isSuperAdmin),
+                  socialModuleEnabled: Boolean((tenant as any).socialModuleEnabled || isSuperAdmin),
                   logoUrl: tenant.logoUrl || null,
                 }
               : null

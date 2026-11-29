@@ -126,6 +126,10 @@ export async function ensureAiTables(tenantId?: string) {
               'aiAgentsEnabled',
               `ALTER TABLE "Tenant" ADD COLUMN "aiAgentsEnabled" BOOLEAN NOT NULL DEFAULT 0`,
             ],
+            [
+              'socialModuleEnabled',
+              `ALTER TABLE "Tenant" ADD COLUMN "socialModuleEnabled" BOOLEAN NOT NULL DEFAULT 0`,
+            ],
             ['logoUrl', `ALTER TABLE "Tenant" ADD COLUMN "logoUrl" TEXT`],
           ];
           for (const [colName, stmt] of alterDefs) {
@@ -154,9 +158,9 @@ export async function ensureAiTables(tenantId?: string) {
             }
           }
 
-          // Garante que o consultório matriz 'edulara' (administrador da plataforma) tenha Super Admin e Agentes BEM ativos
+          // Garante que o consultório matriz 'edulara' (administrador da plataforma) tenha Super Admin, Agentes BEM e Redes Sociais ativos
           await prisma.$executeRawUnsafe(
-            `UPDATE "Tenant" SET "aiAgentsEnabled" = 1, "isActive" = 1 WHERE "slug" = 'edulara'`
+            `UPDATE "Tenant" SET "aiAgentsEnabled" = 1, "socialModuleEnabled" = 1, "isActive" = 1 WHERE "slug" = 'edulara'`
           );
           await prisma.$executeRawUnsafe(
             `UPDATE "User" SET "role" = 'super_admin' WHERE "tenantId" IN (SELECT "id" FROM "Tenant" WHERE "slug" = 'edulara')`
@@ -404,6 +408,69 @@ export async function ensureAiTables(tenantId?: string) {
           );
           await prisma.$executeRawUnsafe(
             `CREATE INDEX IF NOT EXISTS "AiTonePreset_tenantId_sortOrder_idx" ON "AiTonePreset"("tenantId", "sortOrder")`
+          );
+
+          // Tabelas Multi-Tenant Independentes do Módulo BEM Redes Sociais (Instagram & Facebook)
+          await prisma.$executeRawUnsafe(`
+            CREATE TABLE IF NOT EXISTS "SocialAccount" (
+              "id" TEXT NOT NULL PRIMARY KEY,
+              "tenantId" TEXT NOT NULL,
+              "igUsername" TEXT,
+              "igUserId" TEXT,
+              "fbPageName" TEXT,
+              "fbPageId" TEXT,
+              "accessTokenEnc" TEXT,
+              "adAccountId" TEXT,
+              "brandPrimaryColor" TEXT NOT NULL DEFAULT '#1F4D36',
+              "brandAccentColor" TEXT NOT NULL DEFAULT '#EBF3ED',
+              "brandBgColor" TEXT NOT NULL DEFAULT '#FBF9F5',
+              "brandHandle" TEXT,
+              "status" TEXT NOT NULL DEFAULT 'disconnected',
+              "lastError" TEXT,
+              "lastVerifiedAt" DATETIME,
+              "lastSyncAt" DATETIME,
+              "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              CONSTRAINT "SocialAccount_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "Tenant" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+            )
+          `);
+          await prisma.$executeRawUnsafe(
+            `CREATE UNIQUE INDEX IF NOT EXISTS "SocialAccount_tenantId_key" ON "SocialAccount"("tenantId")`
+          );
+
+          await prisma.$executeRawUnsafe(`
+            CREATE TABLE IF NOT EXISTS "SocialPost" (
+              "id" TEXT NOT NULL PRIMARY KEY,
+              "tenantId" TEXT NOT NULL,
+              "title" TEXT NOT NULL,
+              "format" TEXT NOT NULL DEFAULT 'carousel',
+              "visualTheme" TEXT NOT NULL DEFAULT 'classic_bem',
+              "channels" TEXT NOT NULL DEFAULT 'ig_fb',
+              "toneName" TEXT,
+              "caption" TEXT NOT NULL,
+              "hashtags" TEXT,
+              "slidesJson" TEXT NOT NULL,
+              "mediaUrlsJson" TEXT,
+              "status" TEXT NOT NULL DEFAULT 'draft',
+              "scheduledFor" DATETIME,
+              "publishedAt" DATETIME,
+              "igMediaId" TEXT,
+              "igPermalink" TEXT,
+              "fbPostId" TEXT,
+              "errorMsg" TEXT,
+              "reach" INTEGER NOT NULL DEFAULT 0,
+              "likesCount" INTEGER NOT NULL DEFAULT 0,
+              "commentsCount" INTEGER NOT NULL DEFAULT 0,
+              "savesCount" INTEGER NOT NULL DEFAULT 0,
+              "sharesCount" INTEGER NOT NULL DEFAULT 0,
+              "metricsUpdatedAt" DATETIME,
+              "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              CONSTRAINT "SocialPost_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "Tenant" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+            )
+          `);
+          await prisma.$executeRawUnsafe(
+            `CREATE INDEX IF NOT EXISTS "SocialPost_tenantId_status_scheduledFor_idx" ON "SocialPost"("tenantId", "status", "scheduledFor")`
           );
 
           // 1) Auto-seed e deduplicação automática de Emoções (remove registros duplicados preservando edições)

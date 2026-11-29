@@ -16,6 +16,7 @@ import {
   LogOut,
   Heart,
   ShieldCheck,
+  Share2,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { TenantSwitcher } from './TenantSwitcher';
@@ -30,14 +31,20 @@ export const baseNavItems = [
   { href: '/financeiro', label: 'Financeiro', icon: DollarSign },
   { href: '/metas', label: 'Metas & Burnout', icon: Target },
   { href: '/ia-copiloto', label: 'Agentes B.E.M.', icon: Sparkles, requiresAi: true },
+  { href: '/redes-sociais', label: 'Redes Sociais', icon: Share2, requiresSocial: true },
   { href: '/configuracoes', label: 'Configurações', icon: Settings },
   { href: '/admin', label: 'Administração', icon: ShieldCheck, requiresAdmin: true },
 ];
 
-function getVisibleNavItems(isSuperAdmin: boolean, aiAgentsEnabled: boolean) {
-  return baseNavItems.filter((item) => {
+function getVisibleNavItems(
+  isSuperAdmin: boolean,
+  aiAgentsEnabled: boolean,
+  socialModuleEnabled: boolean
+) {
+  return baseNavItems.filter((item: any) => {
     if (item.requiresAdmin && !isSuperAdmin) return false;
     if (item.requiresAi && !aiAgentsEnabled && !isSuperAdmin) return false;
+    if (item.requiresSocial && !socialModuleEnabled && !isSuperAdmin) return false;
     return true;
   });
 }
@@ -126,13 +133,19 @@ export function Sidebar({
   tenantName,
   isSuperAdmin = false,
   aiAgentsEnabled = false,
+  socialModuleEnabled = false,
 }: {
   tenantName?: string;
   isSuperAdmin?: boolean;
   aiAgentsEnabled?: boolean;
+  socialModuleEnabled?: boolean;
 }) {
   const pathname = usePathname();
-  const visibleItems = getVisibleNavItems(isSuperAdmin, aiAgentsEnabled);
+  const visibleItems = getVisibleNavItems(
+    isSuperAdmin,
+    aiAgentsEnabled,
+    socialModuleEnabled
+  );
 
   return (
     <aside className="hidden md:flex flex-col w-64 bg-white border-r border-[#E8E5DF] shrink-0 sticky top-[57px] h-[calc(100vh-57px)] p-4 overflow-y-auto">
@@ -191,12 +204,18 @@ export function Sidebar({
 export function MobileBottomNav({
   isSuperAdmin = false,
   aiAgentsEnabled = false,
+  socialModuleEnabled = false,
 }: {
   isSuperAdmin?: boolean;
   aiAgentsEnabled?: boolean;
+  socialModuleEnabled?: boolean;
 }) {
   const pathname = usePathname();
-  const visibleItems = getVisibleNavItems(isSuperAdmin, aiAgentsEnabled);
+  const visibleItems = getVisibleNavItems(
+    isSuperAdmin,
+    aiAgentsEnabled,
+    socialModuleEnabled
+  );
 
   return (
     <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E8E5DF] px-2 py-1.5 flex justify-around items-center safe-area-bottom shadow-lg overflow-x-auto">

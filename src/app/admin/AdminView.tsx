@@ -24,11 +24,13 @@ import {
   Trash2,
   X,
   ChevronRight,
+  Share2,
 } from 'lucide-react';
 import {
   createTherapistInviteAction,
   resendTherapistCodeAction,
   toggleTenantAiAccessAction,
+  toggleTenantSocialAccessAction,
   toggleTenantActiveStatusAction,
   createProtocolNodeAction,
   updateProtocolNodeAction,
@@ -41,6 +43,7 @@ interface TenantAdminItem {
   slug: string;
   isActive: boolean;
   aiAgentsEnabled: boolean;
+  socialModuleEnabled: boolean;
   logoUrl: string | null;
   whatsapp: string;
   consultationPrice: number;
@@ -800,25 +803,52 @@ export function AdminView({
 
                   {/* Controles Administrativos do Consultório */}
                   <div className="pt-3 border-t border-[#E8E5DF] flex flex-wrap items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      disabled={busyId === `ai_${t.id}`}
-                      onClick={async () => {
-                        setBusyId(`ai_${t.id}`);
-                        const res = await toggleTenantAiAccessAction(t.id, !t.aiAgentsEnabled);
-                        setBusyId(null);
-                        if (!res.success) alert(res.error);
-                        router.refresh();
-                      }}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-all ${
-                        t.aiAgentsEnabled
-                          ? 'bg-[#EBF3ED] border-[#1F4D36]/30 text-[#1F4D36]'
-                          : 'bg-[#FBF9F5] border-[#E8E5DF] text-[#6B726B] hover:text-[#222924]'
-                      }`}
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      {t.aiAgentsEnabled ? 'Agentes B.E.M.: Liberado ✓' : 'Agentes B.E.M.: Bloqueado'}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busyId === `ai_${t.id}`}
+                        onClick={async () => {
+                          setBusyId(`ai_${t.id}`);
+                          const res = await toggleTenantAiAccessAction(t.id, !t.aiAgentsEnabled);
+                          setBusyId(null);
+                          if (!res.success) alert(res.error);
+                          router.refresh();
+                        }}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-all ${
+                          t.aiAgentsEnabled
+                            ? 'bg-[#EBF3ED] border-[#1F4D36]/30 text-[#1F4D36]'
+                            : 'bg-[#FBF9F5] border-[#E8E5DF] text-[#6B726B] hover:text-[#222924]'
+                        }`}
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        {t.aiAgentsEnabled ? 'Agentes B.E.M.: Liberado ✓' : 'Agentes B.E.M.: Bloqueado'}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={busyId === `soc_${t.id}`}
+                        onClick={async () => {
+                          setBusyId(`soc_${t.id}`);
+                          const res = await toggleTenantSocialAccessAction(
+                            t.id,
+                            !t.socialModuleEnabled
+                          );
+                          setBusyId(null);
+                          if (!res.success) alert(res.error);
+                          router.refresh();
+                        }}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-all ${
+                          t.socialModuleEnabled
+                            ? 'bg-[#EBF3ED] border-[#1F4D36]/30 text-[#1F4D36]'
+                            : 'bg-[#FBF9F5] border-[#E8E5DF] text-[#6B726B] hover:text-[#222924]'
+                        }`}
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        {t.socialModuleEnabled
+                          ? 'Redes Sociais: Liberado ✓'
+                          : 'Redes Sociais: Bloqueado'}
+                      </button>
+                    </div>
 
                     <div className="flex flex-wrap items-center gap-2">
                       {t.owner && (

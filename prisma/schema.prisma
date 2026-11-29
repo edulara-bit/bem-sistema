@@ -12,9 +12,10 @@ model Tenant {
   name              String
   slug              String   @unique
   plan              String   @default("free") // free, pro, clinic
-  isActive          Boolean  @default(true)   // Controle de ativação/inativação pelo Admin
-  aiAgentsEnabled   Boolean  @default(false)  // Liberado pelo Admin por consultório
-  logoUrl           String?  // Logomarca / imagem do consultório (Data URL otimizada ou URL)
+  isActive            Boolean  @default(true)   // Controle de ativação/inativação pelo Admin
+  aiAgentsEnabled     Boolean  @default(false)  // Liberado pelo Admin por consultório
+  socialModuleEnabled Boolean  @default(false)  // Módulo Redes Sociais liberado pelo Admin por consultório
+  logoUrl             String?  // Logomarca / imagem do consultório (Data URL otimizada ou URL)
   headline          String?  // Ex: "Psicoterapia & Acolhimento Humanizado"
   bio               String?  // Descrição do terapeuta para a página pública
   whatsapp          String?  // WhatsApp para contato direto
@@ -68,6 +69,8 @@ model Tenant {
   aiDispatches       AiMessageDispatch[]
   agentThreads       AgentThread[]
   tonePresets        AiTonePreset[]
+  socialAccount      SocialAccount?
+  socialPosts        SocialPost[]
 }
 
 model User {
@@ -500,6 +503,62 @@ model AiTonePreset {
 
   @@unique([tenantId, slug])
   @@index([tenantId, sortOrder])
+}
+
+model SocialAccount {
+  id                String    @id @default(cuid())
+  tenantId          String    @unique
+  igUsername        String?
+  igUserId          String?
+  fbPageName        String?
+  fbPageId          String?
+  accessTokenEnc    String?   // Token Meta Graph API criptografado AES-256-GCM (independente por consultório)
+  adAccountId       String?   // ID da Conta de Anúncios Meta (act_...) para Fase de Campanhas
+  brandPrimaryColor String    @default("#1F4D36")
+  brandAccentColor  String    @default("#EBF3ED")
+  brandBgColor      String    @default("#FBF9F5")
+  brandHandle       String?
+  status            String    @default("disconnected") // 'connected' | 'disconnected' | 'error'
+  lastError         String?
+  lastVerifiedAt    DateTime?
+  lastSyncAt        DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  tenant            Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+model SocialPost {
+  id               String    @id @default(cuid())
+  tenantId         String
+  title            String
+  format           String    @default("carousel") // 'carousel' | 'single_image' | 'reels_script'
+  visualTheme      String    @default("classic_bem") // 'classic_bem' | 'dark_forest' | 'warm_sand'
+  channels         String    @default("ig_fb") // 'ig_fb' | 'ig_only' | 'fb_only'
+  toneName         String?
+  caption          String
+  hashtags         String?
+  slidesJson       String    // Array JSON de slides ou roteiro
+  mediaUrlsJson    String?   // Array JSON de caminhos/URLs públicas dos PNGs renderizados
+  status           String    @default("draft") // 'draft' | 'scheduled' | 'publishing' | 'published' | 'failed'
+  scheduledFor     DateTime?
+  publishedAt      DateTime?
+  igMediaId        String?
+  igPermalink      String?
+  fbPostId         String?
+  errorMsg         String?
+  reach            Int       @default(0)
+  likesCount       Int       @default(0)
+  commentsCount    Int       @default(0)
+  savesCount       Int       @default(0)
+  sharesCount      Int       @default(0)
+  metricsUpdatedAt DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  tenant           Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, status, scheduledFor])
 }
 
 
