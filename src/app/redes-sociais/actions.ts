@@ -12,6 +12,9 @@ import {
   generateBemSocialPostDraft,
   getSocialMediaStorageDir,
   publishSocialPostNow,
+  refineSocialLayoutWithAi,
+  SocialLayoutAssetMeta,
+  SocialLayoutConfigMeta,
   suggestWeeklySocialTopics,
   syncSocialMetricsForTenant,
 } from '@/lib/social/meta-graph';
@@ -45,6 +48,7 @@ export async function saveSocialAccountConnectionAction(payload: {
   brandAccentColor?: string;
   brandBgColor?: string;
   brandHandle?: string;
+  brandHeaderMode?: string;
 }) {
   const tenant = await requireSocialEnabledTenant();
 
@@ -73,6 +77,7 @@ export async function saveSocialAccountConnectionAction(payload: {
       brandAccentColor: payload.brandAccentColor || '#EBF3ED',
       brandBgColor: payload.brandBgColor || '#FBF9F5',
       brandHandle: payload.brandHandle?.trim() || payload.igUsername?.trim() || tenant.instagram || null,
+      brandHeaderMode: payload.brandHeaderMode || 'name',
       status: isConnected ? 'connected' : 'disconnected',
       lastVerifiedAt: isConnected ? new Date() : null,
       lastError: null,
@@ -95,6 +100,7 @@ export async function saveSocialAccountConnectionAction(payload: {
         payload.brandHandle !== undefined
           ? payload.brandHandle?.trim() || null
           : existing?.brandHandle,
+      brandHeaderMode: payload.brandHeaderMode || existing?.brandHeaderMode || 'name',
       status: isConnected ? 'connected' : 'disconnected',
       lastVerifiedAt: isConnected ? new Date() : existing?.lastVerifiedAt,
       lastError: null,
@@ -199,4 +205,19 @@ export async function syncTenantSocialMetricsAction() {
   const res = await syncSocialMetricsForTenant(tenant.id);
   revalidatePath('/redes-sociais');
   return res;
+}
+
+export async function refineSocialLayoutWithAiAction(payload: {
+  currentLayout: SocialLayoutConfigMeta;
+  userPrompt?: string;
+  assets: SocialLayoutAssetMeta[];
+}) {
+  const tenant = await requireSocialEnabledTenant();
+  return await refineSocialLayoutWithAi({
+    tenantName: tenant.name,
+    hasTenantLogo: Boolean(tenant.logoUrl),
+    currentLayout: payload.currentLayout,
+    userPrompt: payload.userPrompt,
+    assets: payload.assets,
+  });
 }

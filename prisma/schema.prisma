@@ -518,6 +518,7 @@ model SocialAccount {
   brandAccentColor  String    @default("#EBF3ED")
   brandBgColor      String    @default("#FBF9F5")
   brandHandle       String?
+  brandHeaderMode   String    @default("name") // 'name' | 'logo' | 'both' | 'none'
   status            String    @default("disconnected") // 'connected' | 'disconnected' | 'error'
   lastError         String?
   lastVerifiedAt    DateTime?
@@ -539,6 +540,7 @@ model SocialPost {
   caption          String
   hashtags         String?
   slidesJson       String    // Array JSON de slides ou roteiro
+  layoutConfigJson String?   // Configuração visual (escalas, alinhamento, modo logo/nome e imagens de apoio)
   mediaUrlsJson    String?   // Array JSON de caminhos/URLs públicas dos PNGs renderizados
   status           String    @default("draft") // 'draft' | 'scheduled' | 'publishing' | 'published' | 'failed'
   scheduledFor     DateTime?

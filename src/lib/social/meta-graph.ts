@@ -25,6 +25,77 @@ export interface SocialSlideItem {
   footer?: string;
 }
 
+export interface SocialLayoutAssetMeta {
+  id: string;
+  label: string;
+  instruction: string;
+  role: 'background' | 'decorative' | 'hero_banner' | 'watermark';
+  applyTo: 'all' | 'cover_only' | 'content_only';
+  position:
+    | 'top_right'
+    | 'top_left'
+    | 'bottom_right'
+    | 'bottom_left'
+    | 'above_headline'
+    | 'below_body'
+    | 'center';
+  scale: number;
+  opacity: number;
+  shape: 'raw' | 'rounded' | 'circle';
+}
+
+export interface SocialLayoutConfigMeta {
+  headerMode: 'name' | 'logo' | 'both' | 'none';
+  footerShowLogo: boolean;
+  logoScale: number;
+  logoAlign: 'left' | 'center' | 'right';
+  headlineScale: number;
+  bodyScale: number;
+  badgeScale: number;
+  showBadge: boolean;
+  showFrame: boolean;
+  showOrnaments: boolean;
+  showDividerLine: boolean;
+  textAlign: 'left' | 'center';
+  verticalAlign: 'top' | 'center' | 'bottom';
+  headlineFont: 'serif' | 'sans';
+  bgOverlayColor: string;
+  bgOverlayOpacity: number;
+  customBgColor?: string | null;
+  customTextColor?: string | null;
+  customBodyColor?: string | null;
+  customPrimaryColor?: string | null;
+  customBadgeBgColor?: string | null;
+  customBadgeTextColor?: string | null;
+  assets: SocialLayoutAssetMeta[];
+}
+
+export const DEFAULT_SOCIAL_LAYOUT_CONFIG: SocialLayoutConfigMeta = {
+  headerMode: 'name',
+  footerShowLogo: false,
+  logoScale: 1,
+  logoAlign: 'left',
+  headlineScale: 1,
+  bodyScale: 1,
+  badgeScale: 1,
+  showBadge: true,
+  showFrame: true,
+  showOrnaments: true,
+  showDividerLine: true,
+  textAlign: 'left',
+  verticalAlign: 'top',
+  headlineFont: 'serif',
+  bgOverlayColor: '#10281C',
+  bgOverlayOpacity: 0.62,
+  customBgColor: null,
+  customTextColor: null,
+  customBodyColor: null,
+  customPrimaryColor: null,
+  customBadgeBgColor: null,
+  customBadgeTextColor: null,
+  assets: [],
+};
+
 export function getSocialMediaStorageDir(tenantId: string, postId: string): string {
   return path.join(process.cwd(), 'prisma', 'social-media', tenantId, postId);
 }
@@ -691,4 +762,261 @@ export async function suggestWeeklySocialTopics(tenantId: string): Promise<
       rationale: 'Explica em 35 segundos o diferencial energético do B.E.M. e gera cliques na bio.',
     },
   ];
+}
+
+function clampNum(val: any, min: number, max: number, fallback: number): number {
+  const n = Number(val);
+  if (Number.isNaN(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function normalizeAssetMeta(
+  raw: any,
+  fallback: SocialLayoutAssetMeta
+): SocialLayoutAssetMeta {
+  const validRoles = ['background', 'decorative', 'hero_banner', 'watermark'] as const;
+  const validApply = ['all', 'cover_only', 'content_only'] as const;
+  const validPos = [
+    'top_right',
+    'top_left',
+    'bottom_right',
+    'bottom_left',
+    'above_headline',
+    'below_body',
+    'center',
+  ] as const;
+  const validShapes = ['raw', 'rounded', 'circle'] as const;
+
+  return {
+    id: fallback.id,
+    label: fallback.label,
+    instruction: String(raw?.instruction ?? fallback.instruction ?? ''),
+    role: validRoles.includes(raw?.role) ? raw.role : fallback.role,
+    applyTo: validApply.includes(raw?.applyTo) ? raw.applyTo : fallback.applyTo,
+    position: validPos.includes(raw?.position) ? raw.position : fallback.position,
+    scale: clampNum(raw?.scale, 0.25, 2.8, fallback.scale),
+    opacity: clampNum(raw?.opacity, 0.05, 1, fallback.opacity),
+    shape: validShapes.includes(raw?.shape) ? raw.shape : fallback.shape,
+  };
+}
+
+/**
+ * Agente Diretor de Arte B.E.M.: interpreta prompts de ajuste visual (ex: "aumentar a logomarca",
+ * "diminuir fonte do título", "centralizar") e também instruções por imagem enviada
+ * (ex: "Imagem 1 - usar como fundo", "Imagem 2 - usar como elemento decorativo").
+ */
+export async function refineSocialLayoutWithAi(params: {
+  tenantName: string;
+  hasTenantLogo: boolean;
+  currentLayout: SocialLayoutConfigMeta;
+  userPrompt?: string;
+  assets: SocialLayoutAssetMeta[];
+}): Promise<{ layout: SocialLayoutConfigMeta; summary: string }> {
+  const base: SocialLayoutConfigMeta = {
+    ...DEFAULT_SOCIAL_LAYOUT_CONFIG,
+    ...params.currentLayout,
+    assets: params.assets,
+  };
+
+  const systemInstruction = `Você é o Diretor de Arte Digital para Instagram (cards 1080x1350 px) do consultório "${params.tenantName}".
+Sua função é traduzir pedidos do terapeuta em português e descrições de uso de imagens em parâmetros exatos de layout JSON.
+
+Regras de direção de arte:
+- "headerMode": pode ser "name" (mostra nome do terapeuta/consultório), "logo" (mostra a logomarca configurada), "both" (logo + nome) ou "none" (sem cabeçalho). O consultório possui logomarca cadastrada? ${
+    params.hasTenantLogo ? 'SIM' : 'NÃO (se pedir logo, ainda pode definir "logo", mas avise no summary)'
+  }.
+- "logoScale": padrão 1.0 (varia de 0.4 a 3.0). Se pedir para "aumentar a logomarca", suba por ex. de 1.0 para 1.45 ou 1.8 (e se headerMode estiver "name", mude para "logo" ou "both").
+- "headlineScale": padrão 1.0 (varia de 0.5 a 1.65). Se pedir para "diminuir a fonte do título", reduza por ex. para 0.80 ou 0.72.
+- "bodyScale": padrão 1.0 (varia de 0.6 a 1.5).
+- "badgeScale": padrão 1.0 (varia de 0.65 a 1.5).
+- "textAlign": "left" ou "center". "logoAlign": "left", "center" ou "right". "verticalAlign": "top", "center" ou "bottom".
+- "headlineFont": "serif" (elegante editorial) ou "sans" (moderna limpa).
+- Para cada item em "assets" (imagens enviadas pelo usuário), leia atentamente o campo "instruction" E o pedido geral:
+  - Se disser "usar como fundo" / "background": defina role="background", opacity=1.0, e ajuste "bgOverlayColor" + "bgOverlayOpacity" (ex: "#10281C" com 0.58 e customTextColor="#FBF9F5", customBodyColor="#DCE8E0", customBadgeBgColor="#24533B", customBadgeTextColor="#FBF9F5" para leitura nítida sobre foto, OU película clara "#FBF9F5" com 0.80 e textos escuros se pedir fundo claro/suave).
+  - Se disser "detalhe", "elemento decorativo", "ícone", "canto", "selo": defina role="decorative", escolha position ("bottom_right", "top_right", "above_headline", "below_body", "bottom_left", "top_left"), shape ("raw" para PNG recortado/elemento solto, "circle" se pedir redondo, "rounded" para foto com cantos suaves), scale (ex: 0.8 a 1.3) e opacity (ex: 0.85 a 1.0).
+  - Se disser "marca d'água": defina role="watermark", position="center", opacity=0.14, scale=1.2, shape="raw".
+  - Se disser "foto em destaque" / "banner" / "quadro": defina role="hero_banner", position="above_headline" ou "below_body", shape="rounded".
+  - Se disser "apenas na capa" / "só no slide 1": defina applyTo="cover_only"; se disser "só nos slides internos": applyTo="content_only"; caso contrário "all".`;
+
+  const prompt = `ESTADO ATUAL DO LAYOUT:
+${JSON.stringify(base, null, 2)}
+
+IMAGENS ENVIADAS E SUAS INSTRUÇÕES:
+${
+  params.assets.length > 0
+    ? params.assets
+        .map((a) => `- ${a.label} (id: "${a.id}"): "${a.instruction || 'Sem instrução específica'}"`)
+        .join('\n')
+    : 'Nenhuma imagem extra enviada.'
+}
+
+SOLICITAÇÃO DE AJUSTE DO USUÁRIO:
+"${params.userPrompt || 'Configure automaticamente o melhor layout com base nas instruções das imagens enviadas.'}"
+
+Retorne OBRIGATORIAMENTE um JSON válido com esta estrutura:
+{
+  "layout": {
+    "headerMode": "name | logo | both | none",
+    "footerShowLogo": false,
+    "logoScale": 1.0,
+    "logoAlign": "left | center | right",
+    "headlineScale": 1.0,
+    "bodyScale": 1.0,
+    "badgeScale": 1.0,
+    "showBadge": true,
+    "showFrame": true,
+    "showOrnaments": true,
+    "showDividerLine": true,
+    "textAlign": "left | center",
+    "verticalAlign": "top | center | bottom",
+    "headlineFont": "serif | sans",
+    "bgOverlayColor": "#10281C",
+    "bgOverlayOpacity": 0.62,
+    "customBgColor": null,
+    "customTextColor": null,
+    "customBodyColor": null,
+    "customPrimaryColor": null,
+    "customBadgeBgColor": null,
+    "customBadgeTextColor": null,
+    "assets": [
+      {
+        "id": "...",
+        "label": "Imagem 1",
+        "instruction": "...",
+        "role": "background | decorative | hero_banner | watermark",
+        "applyTo": "all | cover_only | content_only",
+        "position": "top_right | top_left | bottom_right | bottom_left | above_headline | below_body | center",
+        "scale": 1.0,
+        "opacity": 1.0,
+        "shape": "raw | rounded | circle"
+      }
+    ]
+  },
+  "summary": "Explicação curta e amigável (1 frase) do que foi ajustado."
+}`;
+
+  const raw = await callGeminiText({
+    prompt,
+    systemInstruction,
+    jsonMode: true,
+  });
+
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      const l = parsed?.layout || parsed;
+      if (l && typeof l === 'object') {
+        const mergedAssets = params.assets.map((orig) => {
+          const found = Array.isArray(l.assets)
+            ? l.assets.find((x: any) => x?.id === orig.id || x?.label === orig.label)
+            : null;
+          return normalizeAssetMeta(found, orig);
+        });
+
+        const validHeaders = ['name', 'logo', 'both', 'none'] as const;
+        const validLogoAlign = ['left', 'center', 'right'] as const;
+        const validTextAlign = ['left', 'center'] as const;
+        const validVert = ['top', 'center', 'bottom'] as const;
+        const validFonts = ['serif', 'sans'] as const;
+
+        const sanitized: SocialLayoutConfigMeta = {
+          headerMode: validHeaders.includes(l.headerMode) ? l.headerMode : base.headerMode,
+          footerShowLogo:
+            typeof l.footerShowLogo === 'boolean' ? l.footerShowLogo : base.footerShowLogo,
+          logoScale: clampNum(l.logoScale, 0.4, 3.0, base.logoScale),
+          logoAlign: validLogoAlign.includes(l.logoAlign) ? l.logoAlign : base.logoAlign,
+          headlineScale: clampNum(l.headlineScale, 0.5, 1.65, base.headlineScale),
+          bodyScale: clampNum(l.bodyScale, 0.6, 1.55, base.bodyScale),
+          badgeScale: clampNum(l.badgeScale, 0.65, 1.5, base.badgeScale),
+          showBadge: typeof l.showBadge === 'boolean' ? l.showBadge : base.showBadge,
+          showFrame: typeof l.showFrame === 'boolean' ? l.showFrame : base.showFrame,
+          showOrnaments:
+            typeof l.showOrnaments === 'boolean' ? l.showOrnaments : base.showOrnaments,
+          showDividerLine:
+            typeof l.showDividerLine === 'boolean' ? l.showDividerLine : base.showDividerLine,
+          textAlign: validTextAlign.includes(l.textAlign) ? l.textAlign : base.textAlign,
+          verticalAlign: validVert.includes(l.verticalAlign)
+            ? l.verticalAlign
+            : base.verticalAlign,
+          headlineFont: validFonts.includes(l.headlineFont)
+            ? l.headlineFont
+            : base.headlineFont,
+          bgOverlayColor:
+            typeof l.bgOverlayColor === 'string' && l.bgOverlayColor.startsWith('#')
+              ? l.bgOverlayColor
+              : base.bgOverlayColor,
+          bgOverlayOpacity: clampNum(l.bgOverlayOpacity, 0, 0.92, base.bgOverlayOpacity),
+          customBgColor: l.customBgColor || null,
+          customTextColor: l.customTextColor || null,
+          customBodyColor: l.customBodyColor || null,
+          customPrimaryColor: l.customPrimaryColor || null,
+          customBadgeBgColor: l.customBadgeBgColor || null,
+          customBadgeTextColor: l.customBadgeTextColor || null,
+          assets: mergedAssets,
+        };
+
+        return {
+          layout: sanitized,
+          summary: String(parsed?.summary || 'Layout atualizado conforme sua orientação.'),
+        };
+      }
+    } catch {
+      // Continua para heurística determinística de segurança abaixo
+    }
+  }
+
+  // Fallback determinístico em português caso a API de IA esteja indisponível
+  const p = (params.userPrompt || '').toLowerCase();
+  const next = { ...base, assets: params.assets.map((a) => ({ ...a })) };
+
+  if (p.includes('aumentar') && p.includes('logo')) {
+    if (next.headerMode === 'name') next.headerMode = 'logo';
+    next.logoScale = clampNum(next.logoScale * 1.35, 0.4, 3.0, 1.4);
+  }
+  if (p.includes('diminuir') && p.includes('logo')) {
+    next.logoScale = clampNum(next.logoScale * 0.78, 0.4, 3.0, 0.8);
+  }
+  if ((p.includes('diminuir') || p.includes('reduzir') || p.includes('menor')) && (p.includes('título') || p.includes('titulo') || p.includes('fonte'))) {
+    next.headlineScale = clampNum(next.headlineScale * 0.84, 0.5, 1.65, 0.84);
+  }
+  if ((p.includes('aumentar') || p.includes('maior')) && (p.includes('título') || p.includes('titulo'))) {
+    next.headlineScale = clampNum(next.headlineScale * 1.18, 0.5, 1.65, 1.18);
+  }
+  if (p.includes('centralizar') || p.includes('centro')) {
+    next.textAlign = 'center';
+    next.logoAlign = 'center';
+  }
+  if (p.includes('esquerda')) {
+    next.textAlign = 'left';
+    next.logoAlign = 'left';
+  }
+
+  next.assets = next.assets.map((asset) => {
+    const inst = (asset.instruction || '').toLowerCase();
+    if (inst.includes('fundo') || inst.includes('background')) {
+      return {
+        ...asset,
+        role: 'background',
+        applyTo: inst.includes('capa') ? 'cover_only' : 'all',
+        opacity: 1,
+      };
+    }
+    if (inst.includes('marca d') || inst.includes('agua') || inst.includes('água')) {
+      return { ...asset, role: 'watermark', position: 'center', opacity: 0.15, shape: 'raw' };
+    }
+    if (inst.includes('destaque') || inst.includes('quadro') || inst.includes('banner')) {
+      return { ...asset, role: 'hero_banner', position: 'above_headline', shape: 'rounded' };
+    }
+    return {
+      ...asset,
+      role: 'decorative',
+      position: inst.includes('topo') ? 'top_right' : 'bottom_right',
+      shape: inst.includes('redond') || inst.includes('circul') ? 'circle' : 'raw',
+    };
+  });
+
+  return {
+    layout: next,
+    summary: 'Ajustes visuais aplicados ao layout dos slides.',
+  };
 }

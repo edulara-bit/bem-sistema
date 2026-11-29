@@ -37,6 +37,9 @@ export async function POST(req: NextRequest) {
     const caption = String(body.caption || '').trim();
     const hashtags = body.hashtags ? String(body.hashtags).trim() : null;
     const slides = Array.isArray(body.slides) ? body.slides : [];
+    const layoutConfigJson = body.layoutConfig
+      ? JSON.stringify(body.layoutConfig)
+      : null;
     const imageDataUrls: string[] = Array.isArray(body.imageDataUrls)
       ? body.imageDataUrls
       : [];
@@ -79,6 +82,7 @@ export async function POST(req: NextRequest) {
             caption,
             hashtags,
             slidesJson: JSON.stringify(slides),
+            layoutConfigJson,
             status: actionMode === 'schedule' ? 'scheduled' : existing.status === 'published' ? 'published' : 'draft',
             scheduledFor: actionMode === 'schedule' ? scheduledFor : existing.scheduledFor,
             errorMsg: null,
@@ -95,6 +99,7 @@ export async function POST(req: NextRequest) {
             caption,
             hashtags,
             slidesJson: JSON.stringify(slides),
+            layoutConfigJson,
             status: actionMode === 'schedule' ? 'scheduled' : 'draft',
             scheduledFor,
           },

@@ -80,6 +80,9 @@ export default async function RedesSociaisPage() {
               brandAccentColor: socialAccount.brandAccentColor || '#EBF3ED',
               brandBgColor: socialAccount.brandBgColor || '#FBF9F5',
               brandHandle: socialAccount.brandHandle || tenant.instagram || `@${tenant.slug}`,
+              brandHeaderMode:
+                ((socialAccount as any).brandHeaderMode as 'name' | 'logo' | 'both' | 'none') ||
+                (tenant.logoUrl ? 'logo' : 'name'),
               status: socialAccount.status as 'connected' | 'disconnected' | 'error',
               lastSyncAt: socialAccount.lastSyncAt
                 ? socialAccount.lastSyncAt.toLocaleString('pt-BR', {
@@ -98,6 +101,7 @@ export default async function RedesSociaisPage() {
               brandAccentColor: '#EBF3ED',
               brandBgColor: '#FBF9F5',
               brandHandle: tenant.instagram || `@${tenant.slug}`,
+              brandHeaderMode: tenant.logoUrl ? 'logo' : 'name',
               status: 'disconnected',
               lastSyncAt: null,
             }
@@ -120,8 +124,18 @@ export default async function RedesSociaisPage() {
           caption: p.caption,
           hashtags: p.hashtags || '',
           slides: JSON.parse(p.slidesJson || '[]'),
+          layoutConfig: (p as any).layoutConfigJson
+            ? JSON.parse((p as any).layoutConfigJson)
+            : null,
           mediaUrls: p.mediaUrlsJson ? JSON.parse(p.mediaUrlsJson) : [],
           status: p.status as 'draft' | 'scheduled' | 'publishing' | 'published' | 'failed',
+          updatedDisplay: p.updatedAt.toLocaleString('pt-BR', {
+            timeZone: 'America/Sao_Paulo',
+            day: '2-digit',
+            month: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
           scheduledDisplay: p.scheduledFor
             ? p.scheduledFor.toLocaleString('pt-BR', {
                 timeZone: 'America/Sao_Paulo',

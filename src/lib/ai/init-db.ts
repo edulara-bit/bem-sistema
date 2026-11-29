@@ -425,6 +425,7 @@ export async function ensureAiTables(tenantId?: string) {
               "brandAccentColor" TEXT NOT NULL DEFAULT '#EBF3ED',
               "brandBgColor" TEXT NOT NULL DEFAULT '#FBF9F5',
               "brandHandle" TEXT,
+              "brandHeaderMode" TEXT NOT NULL DEFAULT 'name',
               "status" TEXT NOT NULL DEFAULT 'disconnected',
               "lastError" TEXT,
               "lastVerifiedAt" DATETIME,
@@ -450,6 +451,7 @@ export async function ensureAiTables(tenantId?: string) {
               "caption" TEXT NOT NULL,
               "hashtags" TEXT,
               "slidesJson" TEXT NOT NULL,
+              "layoutConfigJson" TEXT,
               "mediaUrlsJson" TEXT,
               "status" TEXT NOT NULL DEFAULT 'draft',
               "scheduledFor" DATETIME,
@@ -472,6 +474,25 @@ export async function ensureAiTables(tenantId?: string) {
           await prisma.$executeRawUnsafe(
             `CREATE INDEX IF NOT EXISTS "SocialPost_tenantId_status_scheduledFor_idx" ON "SocialPost"("tenantId", "status", "scheduledFor")`
           );
+
+          // Migrações incrementais silenciosas para bancos já existentes
+          const socialAccCols = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
+            `PRAGMA table_info("SocialAccount")`
+          );
+          if (!socialAccCols.some((c) => c.name === 'brandHeaderMode')) {
+            await prisma.$executeRawUnsafe(
+              `ALTER TABLE "SocialAccount" ADD COLUMN "brandHeaderMode" TEXT NOT NULL DEFAULT 'name'`
+            );
+          }
+
+          const socialPostCols = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
+            `PRAGMA table_info("SocialPost")`
+          );
+          if (!socialPostCols.some((c) => c.name === 'layoutConfigJson')) {
+            await prisma.$executeRawUnsafe(
+              `ALTER TABLE "SocialPost" ADD COLUMN "layoutConfigJson" TEXT`
+            );
+          }
 
           // 1) Auto-seed e deduplicação automática de Emoções (remove registros duplicados preservando edições)
           const existingEmotions = await prisma.emotion.findMany({
