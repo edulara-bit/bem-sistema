@@ -18,6 +18,14 @@ import {
   suggestWeeklySocialTopics,
   syncSocialMetricsForTenant,
 } from '@/lib/social/meta-graph';
+import {
+  analyzeAndSuggestSocialReply,
+  convertInteractionToCrmLead,
+  regenerateInteractionReplyWithTone,
+  replyToSocialInteraction,
+  syncSocialInteractionsForTenant,
+} from '@/lib/social/interactions';
+import { sendWhatsAppMessage } from '@/lib/whatsapp';
 
 async function requireSocialEnabledTenant() {
   const [tenant, userCtx] = await Promise.all([
@@ -220,4 +228,169 @@ export async function refineSocialLayoutWithAiAction(payload: {
     userPrompt: payload.userPrompt,
     assets: payload.assets,
   });
+}
+
+// ============================================================================
+// FASE 2: CENTRAL DE INTERAÇÕES, RESPOSTAS IA & ALERTAS WHATSAPP
+// ============================================================================
+
+export async function syncSocialInteractionsAction() {
+  const tenant = await requireSocialEnabledTenant();
+  const res = await syncSocialInteractionsForTenant(tenant.id);
+  revalidatePath('/redes-sociais');
+  return res;
+}
+
+export async function replyToInteractionAction(payload: {
+  interactionId: string;
+  replyText: string;
+}) {
+  const tenant = await requireSocialEnabledTenant();
+  const res = await replyToSocialInteraction({
+    tenantId: tenant.id,
+    interactionId: payload.interactionId,
+    replyText: payload.replyText,
+  });
+  revalidatePath('/redes-sociais');
+  return res;
+}
+
+export async function regenerateInteractionReplyAction(payload: {
+  interactionId: string;
+  toneId?: string;
+}) {
+  const tenant = await requireSocialEnabledTenant();
+  const res = await regenerateInteractionReplyWithTone({
+    tenantId: tenant.id,
+    interactionId: payload.interactionId,
+    toneId: payload.toneId,
+  });
+  revalidatePath('/redes-sociais');
+  return res;
+}
+
+export async function ignoreInteractionAction(interactionId: string) {
+  const tenant = await requireSocialEnabledTenant();
+  await prisma.socialInteraction.updateMany({
+    where: { id: interactionId, tenantId: tenant.id },
+    data: { status: 'ignored' },
+  });
+  revalidatePath('/redes-sociais');
+  return { success: true };
+}
+
+export async function deleteInteractionAction(interactionId: string) {
+  const tenant = await requireSocialEnabledTenant();
+  await prisma.socialInteraction.deleteMany({
+    where: { id: interactionId, tenantId: tenant.id },
+  });
+  revalidatePath('/redes-sociais');
+  return { success: true };
+}
+
+export async function convertInteractionToLeadAction(payload: {
+  interactionId: string;
+  phoneOptional?: string;
+}) {
+  const tenant = await requireSocialEnabledTenant();
+  const res = await convertInteractionToCrmLead({
+    tenantId: tenant.id,
+    interactionId: payload.interactionId,
+    phoneOptional: payload.phoneOptional,
+  });
+  revalidatePath('/redes-sociais');
+  revalidatePath('/captacao');
+  return res;
+}
+
+export async function saveInteractionAutomationSettingsAction(payload: {
+  whatsappNotifyMode: 'leads_questions' | 'all' | 'none';
+  whatsappNotifyPhone?: string;
+  autoReplyPraise: boolean;
+  defaultToneId?: string;
+}) {
+  const tenant = await requireSocialEnabledTenant();
+
+  await prisma.socialAccount.upsert({
+    where: { tenantId: tenant.id },
+    create: {
+      tenantId: tenant.id,
+      whatsappNotifyMode: payload.whatsappNotifyMode,
+      whatsappNotifyPhone: payload.whatsappNotifyPhone?.trim() || null,
+      autoReplyPraise: payload.autoReplyPraise,
+      defaultToneId: payload.defaultToneId || null,
+    },
+    update: {
+      whatsappNotifyMode: payload.whatsappNotifyMode,
+      whatsappNotifyPhone: payload.whatsappNotifyPhone?.trim() || null,
+      autoReplyPraise: payload.autoReplyPraise,
+      defaultToneId: payload.defaultToneId || null,
+    },
+  });
+
+  revalidatePath('/redes-sociais');
+  return { success: true };
+}
+
+export async function simulateIncomingInteractionAction(payload: {
+  sampleText?: string;
+}) {
+  const tenant = await requireSocialEnabledTenant();
+  const account = await prisma.socialAccount.findUnique({
+    where: { tenantId: tenant.id },
+  });
+
+  const text =
+    payload.sampleText?.trim() ||
+    'Olá! Vi esse post e me identifiquei muito com essa tensão constante no peito. Como funciona a sessão com você e você atende online?';
+
+  const ai = await analyzeAndSuggestSocialReply({
+    tenantId: tenant.id,
+    platform: 'instagram',
+    interactionType: 'comment',
+    authorName: '@paciente.exemplo',
+    content: text,
+    postExcerpt: 'Publicação de demonstração (Simulador B.E.M.)',
+    toneId: account?.defaultToneId || undefined,
+  });
+
+  let alertSent = false;
+  const targetPhone = (account?.whatsappNotifyPhone || tenant.whatsapp || '').trim();
+  if (targetPhone && (account?.whatsappNotifyMode || 'leads_questions') !== 'none') {
+    const instanceName = `bem_${tenant.slug.toLowerCase().replace(/[^a-z0-9_]/g, '')}`;
+    const waRes = await sendWhatsAppMessage(
+      instanceName,
+      targetPhone,
+      [
+        `🔔 *Teste de Alerta Redes Sociais B.E.M.*`,
+        `🔥 *Potencial Paciente Detectado*`,
+        `👤 De: *@paciente.exemplo* (Simulação)`,
+        `💬 Comentou: _"${text}"_`,
+        ``,
+        `🧠 *Análise IA:* ${ai.analysis}`,
+        `✍️ *Sugestão pronta:* "${ai.suggestedReply}"`,
+      ].join('\n')
+    );
+    alertSent = waRes.success;
+  }
+
+  await prisma.socialInteraction.create({
+    data: {
+      tenantId: tenant.id,
+      platform: 'instagram',
+      interactionType: 'comment',
+      externalId: `sim_${Date.now()}`,
+      mediaCaptionExcerpt: 'Simulação de teste de triagem IA e alerta WhatsApp',
+      authorName: '@paciente.exemplo',
+      content: text,
+      category: ai.category,
+      aiAnalysis: ai.analysis,
+      aiSuggestedReply: ai.suggestedReply,
+      status: 'pending',
+      whatsappAlertSent: alertSent,
+    },
+  });
+
+  revalidatePath('/redes-sociais');
+  return { success: true, alertSent };
 }

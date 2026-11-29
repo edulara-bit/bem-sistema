@@ -484,6 +484,26 @@ export async function ensureAiTables(tenantId?: string) {
               `ALTER TABLE "SocialAccount" ADD COLUMN "brandHeaderMode" TEXT NOT NULL DEFAULT 'name'`
             );
           }
+          if (!socialAccCols.some((c) => c.name === 'whatsappNotifyMode')) {
+            await prisma.$executeRawUnsafe(
+              `ALTER TABLE "SocialAccount" ADD COLUMN "whatsappNotifyMode" TEXT NOT NULL DEFAULT 'leads_questions'`
+            );
+          }
+          if (!socialAccCols.some((c) => c.name === 'whatsappNotifyPhone')) {
+            await prisma.$executeRawUnsafe(
+              `ALTER TABLE "SocialAccount" ADD COLUMN "whatsappNotifyPhone" TEXT`
+            );
+          }
+          if (!socialAccCols.some((c) => c.name === 'autoReplyPraise')) {
+            await prisma.$executeRawUnsafe(
+              `ALTER TABLE "SocialAccount" ADD COLUMN "autoReplyPraise" BOOLEAN NOT NULL DEFAULT false`
+            );
+          }
+          if (!socialAccCols.some((c) => c.name === 'defaultToneId')) {
+            await prisma.$executeRawUnsafe(
+              `ALTER TABLE "SocialAccount" ADD COLUMN "defaultToneId" TEXT`
+            );
+          }
 
           const socialPostCols = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
             `PRAGMA table_info("SocialPost")`
@@ -493,6 +513,41 @@ export async function ensureAiTables(tenantId?: string) {
               `ALTER TABLE "SocialPost" ADD COLUMN "layoutConfigJson" TEXT`
             );
           }
+
+          await prisma.$executeRawUnsafe(`
+            CREATE TABLE IF NOT EXISTS "SocialInteraction" (
+              "id" TEXT NOT NULL PRIMARY KEY,
+              "tenantId" TEXT NOT NULL,
+              "postId" TEXT,
+              "platform" TEXT NOT NULL DEFAULT 'instagram',
+              "interactionType" TEXT NOT NULL DEFAULT 'comment',
+              "externalId" TEXT NOT NULL,
+              "externalMediaId" TEXT,
+              "mediaPermalink" TEXT,
+              "mediaCaptionExcerpt" TEXT,
+              "authorName" TEXT NOT NULL,
+              "authorId" TEXT,
+              "content" TEXT NOT NULL,
+              "category" TEXT NOT NULL DEFAULT 'praise',
+              "aiAnalysis" TEXT,
+              "aiSuggestedReply" TEXT,
+              "replyText" TEXT,
+              "status" TEXT NOT NULL DEFAULT 'pending',
+              "repliedAt" DATETIME,
+              "whatsappAlertSent" BOOLEAN NOT NULL DEFAULT false,
+              "leadId" TEXT,
+              "interactionAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              CONSTRAINT "SocialInteraction_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "Tenant" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+            )
+          `);
+          await prisma.$executeRawUnsafe(
+            `CREATE UNIQUE INDEX IF NOT EXISTS "SocialInteraction_tenantId_externalId_key" ON "SocialInteraction"("tenantId", "externalId")`
+          );
+          await prisma.$executeRawUnsafe(
+            `CREATE INDEX IF NOT EXISTS "SocialInteraction_tenantId_status_category_idx" ON "SocialInteraction"("tenantId", "status", "category")`
+          );
 
           // 1) Auto-seed e deduplicação automática de Emoções (remove registros duplicados preservando edições)
           const existingEmotions = await prisma.emotion.findMany({

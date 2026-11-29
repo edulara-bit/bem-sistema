@@ -41,7 +41,7 @@ export default async function RedesSociaisPage() {
 
   await ensureAiTables(tenant.id);
 
-  const [socialAccount, posts, tonePresets] = await Promise.all([
+  const [socialAccount, posts, tonePresets, interactions] = await Promise.all([
     prisma.socialAccount.findUnique({
       where: { tenantId: tenant.id },
     }),
@@ -54,6 +54,11 @@ export default async function RedesSociaisPage() {
       where: { tenantId: tenant.id },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
     }),
+    prisma.socialInteraction.findMany({
+      where: { tenantId: tenant.id },
+      orderBy: [{ interactionAt: 'desc' }, { createdAt: 'desc' }],
+      take: 80,
+    }),
   ]);
 
   const nowParts = formatAppointmentDateTime(new Date(Date.now() + 2 * 60 * 60 * 1000));
@@ -65,6 +70,7 @@ export default async function RedesSociaisPage() {
         name: tenant.name,
         slug: tenant.slug,
         instagram: tenant.instagram || '',
+        whatsapp: tenant.whatsapp || '',
         logoUrl: tenant.logoUrl || null,
       }}
       account={
@@ -112,6 +118,41 @@ export default async function RedesSociaisPage() {
       }))}
       defaultScheduleDate={nowParts.dateStr}
       defaultScheduleTime="18:00"
+      interactionSettings={{
+        whatsappNotifyMode:
+          ((socialAccount as any)?.whatsappNotifyMode as
+            | 'leads_questions'
+            | 'all'
+            | 'none') || 'leads_questions',
+        whatsappNotifyPhone: (socialAccount as any)?.whatsappNotifyPhone || tenant.whatsapp || '',
+        autoReplyPraise: Boolean((socialAccount as any)?.autoReplyPraise),
+        defaultToneId: (socialAccount as any)?.defaultToneId || tonePresets[0]?.id || '',
+      }}
+      interactions={interactions.map((it) => ({
+        id: it.id,
+        platform: it.platform as 'instagram' | 'facebook',
+        interactionType: it.interactionType as 'comment' | 'dm',
+        externalId: it.externalId,
+        mediaPermalink: it.mediaPermalink || null,
+        mediaCaptionExcerpt: it.mediaCaptionExcerpt || null,
+        authorName: it.authorName,
+        content: it.content,
+        category: it.category as 'hot_lead' | 'question' | 'praise' | 'spam',
+        aiAnalysis: it.aiAnalysis || '',
+        aiSuggestedReply: it.aiSuggestedReply || '',
+        replyText: it.replyText || '',
+        status: it.status as 'pending' | 'replied' | 'ignored',
+        whatsappAlertSent: it.whatsappAlertSent,
+        leadId: it.leadId || null,
+        isSimulation: it.externalId.startsWith('sim_'),
+        interactionDisplay: it.interactionAt.toLocaleString('pt-BR', {
+          timeZone: 'America/Sao_Paulo',
+          day: '2-digit',
+          month: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+      }))}
       posts={posts.map((p) => {
         const schedParts = p.scheduledFor ? formatAppointmentDateTime(p.scheduledFor) : null;
         return {

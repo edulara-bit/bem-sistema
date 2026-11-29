@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { publishSocialPostNow, syncSocialMetricsForTenant } from '@/lib/social/meta-graph';
+import { syncSocialInteractionsForTenant } from '@/lib/social/interactions';
 
 /**
  * Cron multi-tenant de Publicação Agendada e Sincronização de Métricas (Instagram & Facebook).
@@ -56,9 +57,16 @@ export async function GET(request: Request) {
     });
 
     let metricsSynced = 0;
+    let newInteractions = 0;
+    let alertsSent = 0;
+
     for (const acc of connectedAccounts) {
       const m = await syncSocialMetricsForTenant(acc.tenantId);
       metricsSynced += m.updatedCount;
+
+      const inter = await syncSocialInteractionsForTenant(acc.tenantId);
+      newInteractions += inter.newCount;
+      alertsSent += inter.alertsSentCount;
     }
 
     return NextResponse.json({
@@ -66,6 +74,8 @@ export async function GET(request: Request) {
       publishedCount: publishResults.filter((r) => r.success).length,
       publishResults,
       metricsSynced,
+      newInteractions,
+      alertsSent,
     });
   } catch (err: any) {
     return NextResponse.json(

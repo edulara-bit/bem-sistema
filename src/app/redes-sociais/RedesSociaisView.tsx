@@ -57,6 +57,11 @@ import type {
   SocialLayoutAssetMeta,
   SocialLayoutConfigMeta,
 } from '@/lib/social/meta-graph';
+import {
+  SocialInboxTab,
+  type InteractionSettingsProps,
+  type SocialInteractionItem,
+} from './SocialInboxTab';
 
 export interface SlideItem {
   slideNumber: number;
@@ -108,6 +113,7 @@ interface RedesSociaisViewProps {
     name: string;
     slug: string;
     instagram: string;
+    whatsapp?: string;
     logoUrl: string | null;
   };
   account: {
@@ -128,6 +134,8 @@ interface RedesSociaisViewProps {
   tonePresets: Array<{ id: string; name: string }>;
   defaultScheduleDate: string;
   defaultScheduleTime: string;
+  interactionSettings: InteractionSettingsProps;
+  interactions: SocialInteractionItem[];
   posts: SocialPostItem[];
 }
 
@@ -392,14 +400,16 @@ export function RedesSociaisView({
   tonePresets,
   defaultScheduleDate,
   defaultScheduleTime,
+  interactionSettings,
+  interactions,
   posts,
 }: RedesSociaisViewProps) {
   const router = useRouter();
   const imgCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
 
-  const [activeTab, setActiveTab] = useState<'studio' | 'calendar' | 'metrics' | 'connect'>(
-    'studio'
-  );
+  const [activeTab, setActiveTab] = useState<
+    'studio' | 'calendar' | 'inbox' | 'metrics' | 'connect'
+  >('studio');
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error' | 'info';
     text: string;
@@ -1613,7 +1623,7 @@ export function RedesSociaisView({
           <div className="flex items-center gap-2.5 flex-wrap">
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[#EBF3ED] text-[#1F4D36]">
               <Share2 className="w-3.5 h-3.5" />
-              Módulo Multi-Consultório • Fase 1
+              Módulo Multi-Consultório • Fases 1 & 2
             </span>
             {account.status === 'connected' ? (
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -1664,6 +1674,18 @@ export function RedesSociaisView({
           >
             <Calendar className="w-3.5 h-3.5" />
             Rascunhos & Fila ({queueTotalCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('inbox')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition ${
+              activeTab === 'inbox'
+                ? 'bg-[#1F4D36] text-white shadow-sm'
+                : 'text-[#525A54] hover:bg-white'
+            }`}
+          >
+            <MessageCircle className="w-3.5 h-3.5" />
+            Interações & IA ({interactions.filter((i) => i.status === 'pending').length})
           </button>
           <button
             type="button"
@@ -2919,6 +2941,20 @@ export function RedesSociaisView({
             )}
           </div>
         </div>
+      )}
+
+      {/* =====================================================================
+          ABA INTERAÇÕES & RESPOSTAS IA (FASE 2)
+      ===================================================================== */}
+      {activeTab === 'inbox' && (
+        <SocialInboxTab
+          tenantName={tenant.name}
+          isConnected={account.status === 'connected'}
+          tonePresets={tonePresets}
+          settings={interactionSettings}
+          interactions={interactions}
+          onGoToConnect={() => setActiveTab('connect')}
+        />
       )}
 
       {/* =====================================================================

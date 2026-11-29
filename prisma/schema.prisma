@@ -71,6 +71,7 @@ model Tenant {
   tonePresets        AiTonePreset[]
   socialAccount      SocialAccount?
   socialPosts        SocialPost[]
+  socialInteractions SocialInteraction[]
 }
 
 model User {
@@ -519,6 +520,10 @@ model SocialAccount {
   brandBgColor      String    @default("#FBF9F5")
   brandHandle       String?
   brandHeaderMode   String    @default("name") // 'name' | 'logo' | 'both' | 'none'
+  whatsappNotifyMode  String  @default("leads_questions") // 'leads_questions' | 'all' | 'none'
+  whatsappNotifyPhone String? // Número para receber alertas de novas interações (usa tenant.whatsapp se vazio)
+  autoReplyPraise     Boolean @default(false) // Responder automaticamente elogios simples
+  defaultToneId       String? // Tom de conversa padrão para respostas sugeridas
   status            String    @default("disconnected") // 'connected' | 'disconnected' | 'error'
   lastError         String?
   lastVerifiedAt    DateTime?
@@ -561,6 +566,37 @@ model SocialPost {
   tenant           Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, status, scheduledFor])
+}
+
+model SocialInteraction {
+  id                  String    @id @default(cuid())
+  tenantId            String
+  postId              String?
+  platform            String    @default("instagram") // 'instagram' | 'facebook'
+  interactionType     String    @default("comment")   // 'comment' | 'dm'
+  externalId          String    // ID oficial do comentário/mensagem na Meta Graph API
+  externalMediaId     String?   // ID do post/mídia na Meta
+  mediaPermalink      String?
+  mediaCaptionExcerpt String?
+  authorName          String
+  authorId            String?
+  content             String
+  category            String    @default("praise")    // 'hot_lead' | 'question' | 'praise' | 'spam'
+  aiAnalysis          String?
+  aiSuggestedReply    String?
+  replyText           String?
+  status              String    @default("pending")   // 'pending' | 'replied' | 'ignored'
+  repliedAt           DateTime?
+  whatsappAlertSent   Boolean   @default(false)
+  leadId              String?
+  interactionAt       DateTime  @default(now())
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  tenant              Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, externalId])
+  @@index([tenantId, status, category])
 }
 
 
