@@ -45,8 +45,10 @@ export interface SocialLayoutAssetMeta {
 }
 
 export interface SocialLayoutConfigMeta {
+  imageUsageMode?: 'agent_layout' | 'ready_post';
   headerMode: 'name' | 'logo' | 'both' | 'none';
   footerShowLogo: boolean;
+  showFooter?: boolean;
   logoScale: number;
   logoAlign: 'left' | 'center' | 'right';
   headlineScale: number;
@@ -71,8 +73,10 @@ export interface SocialLayoutConfigMeta {
 }
 
 export const DEFAULT_SOCIAL_LAYOUT_CONFIG: SocialLayoutConfigMeta = {
+  imageUsageMode: 'agent_layout',
   headerMode: 'name',
   footerShowLogo: false,
+  showFooter: true,
   logoScale: 1,
   logoAlign: 'left',
   headlineScale: 1,
@@ -923,6 +927,8 @@ Retorne OBRIGATORIAMENTE um JSON válido com esta estrutura:
           headerMode: validHeaders.includes(l.headerMode) ? l.headerMode : base.headerMode,
           footerShowLogo:
             typeof l.footerShowLogo === 'boolean' ? l.footerShowLogo : base.footerShowLogo,
+          showFooter:
+            typeof l.showFooter === 'boolean' ? l.showFooter : (base.showFooter ?? true),
           logoScale: clampNum(l.logoScale, 0.4, 3.0, base.logoScale),
           logoAlign: validLogoAlign.includes(l.logoAlign) ? l.logoAlign : base.logoAlign,
           headlineScale: clampNum(l.headlineScale, 0.5, 1.65, base.headlineScale),
@@ -969,6 +975,12 @@ Retorne OBRIGATORIAMENTE um JSON válido com esta estrutura:
   const p = (params.userPrompt || '').toLowerCase();
   const next = { ...base, assets: params.assets.map((a) => ({ ...a })) };
 
+  if (p.includes('sem rodap') || p.includes('remover rodap') || p.includes('sem assinatura') || p.includes('remover assinatura')) {
+    next.showFooter = false;
+  }
+  if (p.includes('mostrar rodap') || p.includes('com assinatura')) {
+    next.showFooter = true;
+  }
   if (p.includes('aumentar') && p.includes('logo')) {
     if (next.headerMode === 'name') next.headerMode = 'logo';
     next.logoScale = clampNum(next.logoScale * 1.35, 0.4, 3.0, 1.4);

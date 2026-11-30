@@ -202,8 +202,10 @@ function createDefaultLayoutConfig(
   headerMode: 'name' | 'logo' | 'both' | 'none'
 ): StudioLayoutConfig {
   return {
+    imageUsageMode: 'agent_layout',
     headerMode,
     footerShowLogo: false,
+    showFooter: true,
     logoScale: 1,
     logoAlign: 'left',
     headlineScale: 1,
@@ -402,6 +404,43 @@ async function compressImageFileToDataUrl(file: File, maxDim = 1350): Promise<st
   });
 }
 
+/**
+ * Prepara arte externa já pronta (100% intacta, sem qualquer texto/moldura/película adicionados)
+ * em JPEG de altíssima nitidez compatível com a publicação direta da Meta Graph API.
+ */
+async function prepareReadyPostImageDataUrl(file: File, maxDim = 1440): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Falha ao ler arquivo de imagem.'));
+    reader.onload = () => {
+      const rawUrl = String(reader.result || '');
+      const img = new window.Image();
+      img.onload = () => {
+        const iw = img.naturalWidth || img.width || 1080;
+        const ih = img.naturalHeight || img.height || 1350;
+        const ratio = Math.min(maxDim / iw, maxDim / ih, 1);
+        const cw = Math.round(iw * ratio);
+        const ch = Math.round(ih * ratio);
+        const c = document.createElement('canvas');
+        c.width = cw;
+        c.height = ch;
+        const ctx = c.getContext('2d');
+        if (!ctx) {
+          resolve(rawUrl);
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, cw, ch);
+        ctx.drawImage(img, 0, 0, cw, ch);
+        resolve(c.toDataURL('image/jpeg', 0.96));
+      };
+      img.onerror = () => resolve(rawUrl);
+      img.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export function RedesSociaisView({
   tenant,
   account,
@@ -559,6 +598,13 @@ export function RedesSociaisView({
   // =========================================================================
   const renderAllSlidesToDataUrls = useCallback(async (): Promise<string[]> => {
     if (typeof document === 'undefined') return [];
+
+    // MODO IMAGEM PRONTA EXTERNA: retorna apenas as artes prontas intactas, sem adicionar nada por cima
+    if (layoutConfig.imageUsageMode === 'ready_post') {
+      return slides
+        .map((s) => s.customImageDataUrl || '')
+        .filter(Boolean);
+    }
 
     const basePalette =
       visualTheme === 'custom_brand'
@@ -813,9 +859,15 @@ export function RedesSociaisView({
 
       const isCentered = layoutConfig.textAlign === 'center';
 
-      // 7a. Selo (Badge)
-      if (layoutConfig.showBadge) {
-        const badgeLabel = (slide.badge || `SLIDE ${idx + 1}`).toUpperCase();
+      const hasBadgeText = Boolean(slide.badge && slide.badge.trim().length > 0);
+      const hasHeadlineText = Boolean(slide.headline && slide.headline.trim().length > 0);
+      const hasBodyText = Boolean(slide.body && slide.body.trim().length > 0);
+      const isSlideTextCompletelyCleared =
+        !hasBadgeText && !hasHeadlineText && !hasBodyText && layoutConfig.headerMode === 'none';
+
+      // 7a. Selo (Badge) — não força "SLIDE 1" se o usuário limpou o campo
+      if (layoutConfig.showBadge && hasBadgeText) {
+        const badgeLabel = slide.badge.trim().toUpperCase();
         ctx.font = `700 ${badgeFontPx}px system-ui, -apple-system, Segoe UI, sans-serif`;
         const badgeWidth = ctx.measureText(badgeLabel).width + 48;
         const badgeX = isCentered ? Math.round(540 - badgeWidth / 2) : 108;
@@ -828,36 +880,40 @@ export function RedesSociaisView({
       }
 
       // 7b. Título (Headline)
-      ctx.fillStyle = palette.textMain;
-      ctx.font = `800 ${headlineFontPx}px ${headlineFontFamily}`;
-      cursorY += Math.round(headlineFontPx * 0.82);
-      for (const line of headlineLines) {
-        const lw = ctx.measureText(line).width;
-        const lx = isCentered ? Math.round(540 - lw / 2) : 108;
-        ctx.fillText(line, lx, cursorY);
-        cursorY += headlineLineH;
+      if (hasHeadlineText) {
+        ctx.fillStyle = palette.textMain;
+        ctx.font = `800 ${headlineFontPx}px ${headlineFontFamily}`;
+        cursorY += Math.round(headlineFontPx * 0.82);
+        for (const line of headlineLines) {
+          const lw = ctx.measureText(line).width;
+          const lx = isCentered ? Math.round(540 - lw / 2) : 108;
+          ctx.fillText(line, lx, cursorY);
+          cursorY += headlineLineH;
+        }
       }
 
-      // 7c. Linha divisória
-      if (layoutConfig.showDividerLine) {
-        cursorY -= Math.round(headlineLineH * 0.25);
+      // 7c. Linha divisória (apenas quando houver título ou corpo)
+      if (layoutConfig.showDividerLine && (hasHeadlineText || hasBodyText)) {
+        if (hasHeadlineText) cursorY -= Math.round(headlineLineH * 0.25);
         const divX = isCentered ? 540 - 55 : 108;
         ctx.fillStyle = palette.primary;
         drawRoundedRect(ctx, divX, cursorY, 110, 6, 3);
         ctx.fill();
         cursorY += 58;
-      } else {
+      } else if (hasHeadlineText || hasBodyText) {
         cursorY += 24;
       }
 
       // 7d. Corpo de texto (Body)
-      ctx.fillStyle = palette.textBody;
-      ctx.font = `400 ${bodyFontPx}px system-ui, -apple-system, Segoe UI, sans-serif`;
-      for (const bLine of bodyLines) {
-        const bw = ctx.measureText(bLine).width;
-        const bx = isCentered ? Math.round(540 - bw / 2) : 108;
-        ctx.fillText(bLine, bx, cursorY);
-        cursorY += bodyLineH;
+      if (hasBodyText) {
+        ctx.fillStyle = palette.textBody;
+        ctx.font = `400 ${bodyFontPx}px system-ui, -apple-system, Segoe UI, sans-serif`;
+        for (const bLine of bodyLines) {
+          const bw = ctx.measureText(bLine).width;
+          const bx = isCentered ? Math.round(540 - bw / 2) : 108;
+          ctx.fillText(bLine, bx, cursorY);
+          cursorY += bodyLineH;
+        }
       }
 
       // 8. Hero Banner abaixo do texto (se configurado)
@@ -938,54 +994,56 @@ export function RedesSociaisView({
         ctx.restore();
       }
 
-      // 10. Rodapé com @arroba (com inicial ou mini-logo) e chamada "Deslize ->"
-      ctx.save();
-      ctx.globalAlpha = bgAsset ? 0.45 : 1;
-      ctx.strokeStyle = palette.accentLine;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(108, 1165);
-      ctx.lineTo(972, 1165);
-      ctx.stroke();
-      ctx.restore();
-
-      if (layoutConfig.footerShowLogo && logoImg) {
-        const fRatio = Math.min(54 / logoImg.naturalWidth, 54 / logoImg.naturalHeight);
-        const fw = Math.round(logoImg.naturalWidth * fRatio);
-        const fh = Math.round(logoImg.naturalHeight * fRatio);
-        ctx.drawImage(logoImg, 108, Math.round(1222 - fh / 2), fw, fh);
-        ctx.fillStyle = palette.textMain;
-        ctx.font = '600 28px system-ui, -apple-system, Segoe UI, sans-serif';
-        ctx.fillText(handleLabel, 108 + fw + 16, 1232);
-      } else {
-        ctx.fillStyle = palette.primary;
+      // 10. Rodapé com @arroba (oculta automaticamente se showFooter=false ou se todos os campos foram limpos)
+      if ((layoutConfig.showFooter ?? true) && !isSlideTextCompletelyCleared) {
+        ctx.save();
+        ctx.globalAlpha = bgAsset ? 0.45 : 1;
+        ctx.strokeStyle = palette.accentLine;
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.arc(134, 1222, 26, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.moveTo(108, 1165);
+        ctx.lineTo(972, 1165);
+        ctx.stroke();
+        ctx.restore();
 
-        ctx.fillStyle = visualTheme === 'dark_forest' ? '#163526' : '#FFFFFF';
-        ctx.font = '700 26px system-ui, -apple-system, Segoe UI, sans-serif';
-        const initial = (tenant.name || 'B')[0].toUpperCase();
-        const iw = ctx.measureText(initial).width;
-        ctx.fillText(initial, 134 - iw / 2, 1231);
+        if (layoutConfig.footerShowLogo && logoImg) {
+          const fRatio = Math.min(54 / logoImg.naturalWidth, 54 / logoImg.naturalHeight);
+          const fw = Math.round(logoImg.naturalWidth * fRatio);
+          const fh = Math.round(logoImg.naturalHeight * fRatio);
+          ctx.drawImage(logoImg, 108, Math.round(1222 - fh / 2), fw, fh);
+          ctx.fillStyle = palette.textMain;
+          ctx.font = '600 28px system-ui, -apple-system, Segoe UI, sans-serif';
+          ctx.fillText(handleLabel, 108 + fw + 16, 1232);
+        } else {
+          ctx.fillStyle = palette.primary;
+          ctx.beginPath();
+          ctx.arc(134, 1222, 26, 0, Math.PI * 2);
+          ctx.fill();
 
-        ctx.fillStyle = palette.textMain;
-        ctx.font = '600 28px system-ui, -apple-system, Segoe UI, sans-serif';
-        ctx.fillText(handleLabel, 176, 1232);
-      }
+          ctx.fillStyle = visualTheme === 'dark_forest' ? '#163526' : '#FFFFFF';
+          ctx.font = '700 26px system-ui, -apple-system, Segoe UI, sans-serif';
+          const initial = (tenant.name || 'B')[0].toUpperCase();
+          const iw = ctx.measureText(initial).width;
+          ctx.fillText(initial, 134 - iw / 2, 1231);
 
-      if (idx < slides.length - 1 && format === 'carousel') {
-        const swipeTxt = 'Deslize →';
-        ctx.font = '700 28px system-ui, -apple-system, Segoe UI, sans-serif';
-        const sw = ctx.measureText(swipeTxt).width;
-        ctx.fillStyle = bgAsset ? palette.textMain : palette.primary;
-        ctx.fillText(swipeTxt, 972 - sw, 1232);
-      } else {
-        const saveTxt = 'Salve para consultar';
-        ctx.font = '600 25px system-ui, -apple-system, Segoe UI, sans-serif';
-        const sw = ctx.measureText(saveTxt).width;
-        ctx.fillStyle = palette.textBody;
-        ctx.fillText(saveTxt, 972 - sw, 1232);
+          ctx.fillStyle = palette.textMain;
+          ctx.font = '600 28px system-ui, -apple-system, Segoe UI, sans-serif';
+          ctx.fillText(handleLabel, 176, 1232);
+        }
+
+        if (idx < slides.length - 1 && format === 'carousel') {
+          const swipeTxt = 'Deslize →';
+          ctx.font = '700 28px system-ui, -apple-system, Segoe UI, sans-serif';
+          const sw = ctx.measureText(swipeTxt).width;
+          ctx.fillStyle = bgAsset ? palette.textMain : palette.primary;
+          ctx.fillText(swipeTxt, 972 - sw, 1232);
+        } else {
+          const saveTxt = 'Salve para consultar';
+          ctx.font = '600 25px system-ui, -apple-system, Segoe UI, sans-serif';
+          const sw = ctx.measureText(saveTxt).width;
+          ctx.fillStyle = palette.textBody;
+          ctx.fillText(saveTxt, 972 - sw, 1232);
+        }
       }
 
       urls.push(canvas.toDataURL('image/jpeg', 0.92));
@@ -1023,6 +1081,112 @@ export function RedesSociaisView({
   // =========================================================================
   function pushLayoutUndoSnapshot() {
     setLayoutHistory((prev) => [...prev.slice(-8), layoutConfig]);
+  }
+
+  function handleSwitchImageUsageMode(nextMode: 'agent_layout' | 'ready_post') {
+    if (nextMode === 'ready_post') {
+      const existingReady = slides.filter((s) => Boolean(s.customImageDataUrl));
+      // Se o usuário já havia subido alguma imagem em "Imagem para o Agente", aproveita-a intacta!
+      if (existingReady.length === 0 && layoutConfig.assets.length > 0) {
+        const convertedSlides: SlideItem[] = layoutConfig.assets.slice(0, 10).map((a, idx) => ({
+          slideNumber: idx + 1,
+          badge: '',
+          headline: '',
+          body: '',
+          customImageDataUrl: a.dataUrl,
+        }));
+        setSlides(convertedSlides);
+        setFormat(convertedSlides.length > 1 ? 'carousel' : 'single_image');
+        setActiveSlideIdx(0);
+      } else if (existingReady.length === 0) {
+        setSlides([]);
+        setActiveSlideIdx(0);
+      }
+    } else if (slides.length === 0) {
+      setSlides([
+        {
+          slideNumber: 1,
+          badge: 'CONSCIÊNCIA B.E.M.',
+          headline: 'O que o seu corpo tenta dizer quando você silencia suas emoções?',
+          body: 'Tensões recorrentes e exaustão constante costumam ser mensagens de bloqueios bioenergéticos pedindo acolhimento.',
+        },
+      ]);
+      setActiveSlideIdx(0);
+    }
+
+    setLayoutConfig((prev) => ({
+      ...prev,
+      imageUsageMode: nextMode,
+    }));
+  }
+
+  async function handleUploadReadyPostImages(e: React.ChangeEvent<HTMLInputElement>) {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+
+    const files = Array.from(fileList);
+    e.target.value = '';
+
+    try {
+      const preparedUrls: string[] = [];
+      for (const file of files) {
+        const cleanJpg = await prepareReadyPostImageDataUrl(file);
+        preparedUrls.push(cleanJpg);
+      }
+
+      setSlides((prev) => {
+        const currentReady = prev.filter((s) => Boolean(s.customImageDataUrl));
+        const merged = [
+          ...currentReady,
+          ...preparedUrls.map((url, idx) => ({
+            slideNumber: currentReady.length + idx + 1,
+            badge: '',
+            headline: '',
+            body: '',
+            customImageDataUrl: url,
+          })),
+        ]
+          .slice(0, 10)
+          .map((s, idx) => ({ ...s, slideNumber: idx + 1 }));
+
+        setFormat(merged.length > 1 ? 'carousel' : 'single_image');
+        setActiveSlideIdx(Math.max(0, merged.length - preparedUrls.length));
+        return merged;
+      });
+
+      setLayoutConfig((prev) => ({ ...prev, imageUsageMode: 'ready_post' }));
+      setFeedback({
+        type: 'success',
+        text: `${preparedUrls.length} arte(s) pronta(s) carregada(s) 100% intacta(s) (sem textos ou assinaturas sobrepostos)! Basta preencher a legenda e publicar ou agendar.`,
+      });
+    } catch (err: any) {
+      setFeedback({
+        type: 'error',
+        text: err?.message || 'Erro ao carregar imagem pronta.',
+      });
+    }
+  }
+
+  function handleMoveReadySlide(idx: number, direction: -1 | 1) {
+    const targetIdx = idx + direction;
+    if (targetIdx < 0 || targetIdx >= slides.length) return;
+    setSlides((prev) => {
+      const copy = [...prev];
+      const temp = copy[idx];
+      copy[idx] = copy[targetIdx];
+      copy[targetIdx] = temp;
+      return copy.map((s, i) => ({ ...s, slideNumber: i + 1 }));
+    });
+    setActiveSlideIdx(targetIdx);
+  }
+
+  function handleRemoveReadySlide(idx: number) {
+    setSlides((prev) => {
+      const next = prev.filter((_, i) => i !== idx).map((s, i) => ({ ...s, slideNumber: i + 1 }));
+      setFormat(next.length > 1 ? 'carousel' : 'single_image');
+      setActiveSlideIdx((cur) => Math.max(0, Math.min(cur, next.length - 1)));
+      return next;
+    });
   }
 
   async function handleAddLayoutAssets(e: React.ChangeEvent<HTMLInputElement>) {
@@ -1299,8 +1463,18 @@ export function RedesSociaisView({
     setIsSavingPost(true);
     try {
       const freshImages = await renderAllSlidesToDataUrls();
+      if (freshImages.length === 0) {
+        setIsSavingPost(false);
+        setFeedback({
+          type: 'error',
+          text: 'Envie pelo menos 1 imagem pronta antes de salvar, agendar ou publicar.',
+        });
+        return;
+      }
+
       const selectedToneName =
         tonePresets.find((t) => t.id === toneId)?.name || '';
+      const fallbackCaptionTitle = caption.trim().split('\n')[0]?.slice(0, 52);
 
       const res = await fetch('/api/social/posts', {
         method: 'POST',
@@ -1308,8 +1482,17 @@ export function RedesSociaisView({
         body: JSON.stringify({
           postId: editingPostId,
           actionMode,
-          title: topic.trim() || slides[0]?.headline || 'Publicação B.E.M.',
-          format,
+          title:
+            topic.trim() ||
+            slides[0]?.headline?.trim() ||
+            fallbackCaptionTitle ||
+            'Publicação B.E.M.',
+          format:
+            layoutConfig.imageUsageMode === 'ready_post'
+              ? freshImages.length > 1
+                ? 'carousel'
+                : 'single_image'
+              : format,
           visualTheme,
           channels,
           toneName: selectedToneName,
@@ -1860,7 +2043,7 @@ export function RedesSociaisView({
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
             {/* COLUNA ESQUERDA: BRIEFING IA + IMAGENS DO LAYOUT + SLIDES + DISPARO */}
             <div className="xl:col-span-7 space-y-5">
-              {/* BLOCO 1: PAUTA, MARCA (NOME VS LOGO) & GERAÇÃO IA */}
+              {/* BLOCO 1: SELETOR DE MODO (GERAR COM IA vs IMAGEM PRONTA PARA O POST) */}
               <div className="bg-white rounded-3xl border border-[#E8E5DF] p-6 shadow-sm space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -1868,10 +2051,12 @@ export function RedesSociaisView({
                       <Wand2 className="w-4 h-4 text-[#1F4D36]" />
                       {editingPostId
                         ? 'Editando Rascunho / Publicação'
+                        : layoutConfig.imageUsageMode === 'ready_post'
+                        ? '1. Enviar Imagem(ns) Pronta(s) para o Post'
                         : '1. Pauta, Identidade e Geração com IA B.E.M.'}
                     </h2>
                     <p className="text-xs text-[#6B726B]">
-                      Defina o tema, escolha se os slides exibirão seu Nome ou sua Logomarca e gere o conteúdo.
+                      Escolha abaixo se deseja que a IA monte o card ou se você vai subir a arte já pronta externamente.
                     </p>
                   </div>
 
@@ -1888,22 +2073,191 @@ export function RedesSociaisView({
                         + Novo Post Limpo
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={handleSuggestWeek}
-                      disabled={isSuggestingWeek}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#EBF3ED] text-[#1F4D36] text-xs font-bold hover:bg-[#dcebe0] transition disabled:opacity-60"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      {isSuggestingWeek
-                        ? 'Pensando pautas...'
-                        : 'Sugerir Grade da Semana (4 Ideias)'}
-                    </button>
+                    {layoutConfig.imageUsageMode !== 'ready_post' && (
+                      <button
+                        type="button"
+                        onClick={handleSuggestWeek}
+                        disabled={isSuggestingWeek}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#EBF3ED] text-[#1F4D36] text-xs font-bold hover:bg-[#dcebe0] transition disabled:opacity-60"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        {isSuggestingWeek
+                          ? 'Pensando pautas...'
+                          : 'Sugerir Grade da Semana (4 Ideias)'}
+                      </button>
+                    )}
                   </div>
                 </div>
 
-                {/* SUGESTÕES DA SEMANA */}
-                {weeklyIdeas.length > 0 && (
+                {/* CHAVE DUPLA: IMAGEM PARA O AGENTE UTILIZAR vs IMAGEM PRONTA PARA O POST */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-1.5 rounded-2xl bg-[#F6F4EF] border border-[#E8E5DF]">
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchImageUsageMode('agent_layout')}
+                    className={`p-3 rounded-xl text-left transition flex items-start gap-2.5 ${
+                      layoutConfig.imageUsageMode !== 'ready_post'
+                        ? 'bg-white border border-[#1F4D36] shadow-xs'
+                        : 'hover:bg-white/60 border border-transparent'
+                    }`}
+                  >
+                    <Sparkles className="w-4 h-4 text-[#1F4D36] shrink-0 mt-0.5" />
+                    <div>
+                      <span className="block text-xs font-bold text-[#222924]">
+                        Criar Layout com IA / Imagem para o Agente
+                      </span>
+                      <span className="block text-[11px] text-[#6B726B]">
+                        A IA gera os slides ou usa sua imagem como fundo/detalhe
+                      </span>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchImageUsageMode('ready_post')}
+                    className={`p-3 rounded-xl text-left transition flex items-start gap-2.5 ${
+                      layoutConfig.imageUsageMode === 'ready_post'
+                        ? 'bg-white border border-[#1F4D36] shadow-xs'
+                        : 'hover:bg-white/60 border border-transparent'
+                    }`}
+                  >
+                    <ImageIcon className="w-4 h-4 text-[#1F4D36] shrink-0 mt-0.5" />
+                    <div>
+                      <span className="block text-xs font-bold text-[#222924]">
+                        Imagem Pronta para o Post (Arte Externa)
+                      </span>
+                      <span className="block text-[11px] text-[#6B726B]">
+                        Envia sua arte 100% limpa (sem adicionar assinatura ou textos)
+                      </span>
+                    </div>
+                  </button>
+                </div>
+
+                {/* =========================================================
+                    MODO B: IMAGEM PRONTA PARA O POST (ESCONDE CAMPOS DA IA)
+                ========================================================= */}
+                {layoutConfig.imageUsageMode === 'ready_post' ? (
+                  <div className="space-y-4 pt-1">
+                    <div>
+                      <label className="block text-xs font-bold text-[#222924] mb-1">
+                        Título Interno para Identificar na Fila/Rascunhos (Opcional)
+                      </label>
+                      <input
+                        type="text"
+                        value={topic}
+                        onChange={(e) => setTopic(e.target.value)}
+                        placeholder="Ex: Post Fim de Ano - O que você agradece em 2026"
+                        className="w-full px-3.5 py-2 rounded-xl border border-[#D8D3C8] text-xs focus:outline-none focus:border-[#1F4D36]"
+                      />
+                    </div>
+
+                    <div className="p-5 rounded-2xl bg-[#FBF9F5] border-2 border-dashed border-[#C5D8CB] text-center space-y-3">
+                      <ImageIcon className="w-8 h-8 text-[#1F4D36] mx-auto" />
+                      <div className="space-y-1">
+                        <p className="text-xs font-bold text-[#222924]">
+                          Envie sua Arte Pronta (1 imagem única ou até 10 imagens para Carrossel)
+                        </p>
+                        <p className="text-[11px] text-[#6B726B]">
+                          Nenhuma informação, filtro, borda ou assinatura será adicionada sobre a sua imagem. Somente suas imagens, a legenda e as hashtags serão enviadas à Meta.
+                        </p>
+                      </div>
+
+                      <label className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#1F4D36] text-white text-xs font-bold hover:bg-[#173B29] cursor-pointer shadow-sm transition">
+                        <Upload className="w-4 h-4" />
+                        {slides.length > 0
+                          ? '+ Adicionar Mais Imagens ao Carrossel'
+                          : 'Selecionar Imagem(ns) Pronta(s)'}
+                        <input
+                          type="file"
+                          multiple
+                          accept="image/png,image/jpeg,image/webp"
+                          onChange={handleUploadReadyPostImages}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+
+                    {slides.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-xs font-bold text-[#222924]">
+                          Imagens prontas carregadas ({slides.length}{' '}
+                          {slides.length === 1 ? 'Card Único' : 'Slides de Carrossel'}):
+                        </p>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                          {slides.map((s, idx) => (
+                            <div
+                              key={idx}
+                              onClick={() => setActiveSlideIdx(idx)}
+                              className={`p-2 rounded-xl border bg-white cursor-pointer space-y-2 transition ${
+                                activeSlideIdx === idx
+                                  ? 'border-[#1F4D36] ring-2 ring-[#1F4D36]/15'
+                                  : 'border-[#E8E5DF]'
+                              }`}
+                            >
+                              <div className="aspect-[4/5] rounded-lg overflow-hidden bg-[#F6F4EF]">
+                                {s.customImageDataUrl && (
+                                  <img
+                                    src={s.customImageDataUrl}
+                                    alt={`Imagem ${idx + 1}`}
+                                    className="w-full h-full object-contain"
+                                  />
+                                )}
+                              </div>
+                              <div className="flex items-center justify-between text-[10px]">
+                                <span className="font-bold text-[#222924]">
+                                  Imagem {idx + 1}
+                                </span>
+                                <div className="flex items-center gap-1">
+                                  {slides.length > 1 && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={idx === 0}
+                                        onClick={(ev) => {
+                                          ev.stopPropagation();
+                                          handleMoveReadySlide(idx, -1);
+                                        }}
+                                        className="px-1 py-0.5 rounded bg-[#F6F4EF] disabled:opacity-30"
+                                        title="Mover para trás"
+                                      >
+                                        ←
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={idx === slides.length - 1}
+                                        onClick={(ev) => {
+                                          ev.stopPropagation();
+                                          handleMoveReadySlide(idx, 1);
+                                        }}
+                                        className="px-1 py-0.5 rounded bg-[#F6F4EF] disabled:opacity-30"
+                                        title="Mover para frente"
+                                      >
+                                        →
+                                      </button>
+                                    </>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={(ev) => {
+                                      ev.stopPropagation();
+                                      handleRemoveReadySlide(idx);
+                                    }}
+                                    className="p-0.5 text-red-600 hover:bg-red-50 rounded"
+                                    title="Remover imagem"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    {/* SUGESTÕES DA SEMANA */}
+                    {weeklyIdeas.length > 0 && (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 p-3.5 rounded-2xl bg-[#FBF9F5] border border-[#E8E5DF]">
                     {weeklyIdeas.map((idea, idx) => (
                       <button
@@ -2158,10 +2512,12 @@ export function RedesSociaisView({
                     </p>
                   )}
                 </div>
+                  </>
+                )}
               </div>
 
-              {/* BLOCO 2: EDIÇÃO FINA DO SLIDE SELECIONADO */}
-              {currentSlide && (
+              {/* BLOCO 2: EDIÇÃO FINA DO SLIDE SELECIONADO (OCULTO QUANDO FOR IMAGEM PRONTA) */}
+              {currentSlide && layoutConfig.imageUsageMode !== 'ready_post' && (
                 <div className="bg-white rounded-3xl border border-[#E8E5DF] p-6 shadow-sm space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-sm font-bold text-[#222924] flex items-center gap-2">
@@ -2267,7 +2623,9 @@ export function RedesSociaisView({
               <div className="bg-white rounded-3xl border border-[#E8E5DF] p-6 shadow-sm space-y-4">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-bold text-[#222924]">
-                    3. Legenda, Hashtags & Programação Automática
+                    {layoutConfig.imageUsageMode === 'ready_post'
+                      ? '2. Legenda, Hashtags & Programação Automática'
+                      : '3. Legenda, Hashtags & Programação Automática'}
                   </h3>
                   <button
                     type="button"
@@ -2430,17 +2788,23 @@ export function RedesSociaisView({
                   </span>
                 </div>
 
-                {/* IMAGEM RENDERIZADA DO CANVAS */}
+                {/* IMAGEM RENDERIZADA DO CANVAS OU ARTE PRONTA INTACTA */}
                 <div className="relative aspect-[4/5] w-full rounded-2xl overflow-hidden bg-[#F6F4EF] border border-[#E8E5DF] shadow-inner">
                   {renderedDataUrls[activeSlideIdx] ? (
                     <img
                       src={renderedDataUrls[activeSlideIdx]}
                       alt={`Preview Slide ${activeSlideIdx + 1}`}
-                      className="w-full h-full object-cover"
+                      className={`w-full h-full ${
+                        layoutConfig.imageUsageMode === 'ready_post'
+                          ? 'object-contain bg-black/5'
+                          : 'object-cover'
+                      }`}
                     />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center text-xs text-[#6B726B]">
-                      Renderizando card...
+                    <div className="w-full h-full flex items-center justify-center text-xs text-[#6B726B] px-6 text-center">
+                      {layoutConfig.imageUsageMode === 'ready_post'
+                        ? 'Selecione sua(s) imagem(ns) pronta(s) ao lado para visualizar aqui sem sobreposições.'
+                        : 'Renderizando card...'}
                     </div>
                   )}
 
@@ -2496,7 +2860,8 @@ export function RedesSociaisView({
                   </div>
                 )}
 
-                {/* ASSISTENTE DE AJUSTE DE LAYOUT POR PROMPT (ITEM 2) */}
+                {/* ASSISTENTE DE AJUSTE DE LAYOUT POR PROMPT (APENAS NO MODO LAYOUT IA) */}
+                {layoutConfig.imageUsageMode !== 'ready_post' && (
                 <div className="p-4 rounded-2xl bg-[#FBF9F5] border border-[#DCE5DE] space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <label className="text-xs font-bold text-[#1F4D36] flex items-center gap-1.5">
@@ -2576,6 +2941,7 @@ export function RedesSociaisView({
                     </p>
                   )}
                 </div>
+                )}
               </div>
             </div>
           </div>
