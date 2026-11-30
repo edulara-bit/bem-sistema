@@ -143,6 +143,65 @@ export async function deleteLeadAction(leadId: string) {
   return { success: true };
 }
 
+export async function updateLeadDetailsAction(payload: {
+  leadId: string;
+  name: string;
+  phone: string;
+  email?: string;
+  demand?: string;
+  notes?: string;
+  modality?: string;
+  preferredTime?: string;
+  stage?: string;
+  source?: string;
+}) {
+  const tenant = await requireTenant();
+  const cleanName = String(payload.name || '').trim();
+  const cleanPhone = normalizePhoneDigits(payload.phone);
+
+  if (!cleanName || cleanPhone.length < 10) {
+    throw new Error('Informe o nome e um número de celular/WhatsApp válido (com DDD).');
+  }
+
+  const existing = await prisma.lead.findFirst({
+    where: { id: payload.leadId, tenantId: tenant.id },
+  });
+  if (!existing) {
+    throw new Error('Lead não localizado neste consultório.');
+  }
+
+  // Checa duplicidade de telefone com outros leads do mesmo consultório
+  const otherLeads = await prisma.lead.findMany({
+    where: { tenantId: tenant.id, id: { not: existing.id } },
+    select: { id: true, name: true, phoneEnc: true },
+  });
+  const targetKey = phoneKey(cleanPhone);
+  const dup = otherLeads.find((l) => phoneKey(decryptText(l.phoneEnc)) === targetKey);
+  if (dup) {
+    throw new Error(`Este número já pertence a outro lead cadastrado ("${dup.name}").`);
+  }
+
+  const cleanEmail = String(payload.email || '').trim();
+
+  await prisma.lead.update({
+    where: { id: existing.id },
+    data: {
+      name: cleanName,
+      phoneEnc: encryptText(cleanPhone),
+      emailEnc: cleanEmail ? encryptText(cleanEmail) : null,
+      demand: payload.demand?.trim() || null,
+      notes: payload.notes?.trim() || null,
+      modality: payload.modality || existing.modality,
+      preferredTime: payload.preferredTime?.trim() || null,
+      stage: payload.stage || existing.stage,
+      source: payload.source || existing.source,
+    },
+  });
+
+  revalidatePath('/captacao');
+  return { success: true };
+}
+
 export async function convertLeadToPatientAction(leadId: string) {
   const tenant = await requireTenant();
   const db = getTenantDb(tenant.id);
@@ -150,11 +209,19 @@ export async function convertLeadToPatientAction(leadId: string) {
 
   if (!lead) throw new Error('Lead não encontrado.');
 
+  const combinedNotes = [
+    `Captado via ${lead.source}.`,
+    lead.demand ? `Demanda inicial: ${lead.demand}` : '',
+    lead.notes ? `Histórico/Anotações da Captação: ${lead.notes}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
   const patient = await db.patients.create({
     name: lead.name,
     phoneEnc: lead.phoneEnc,
     emailEnc: lead.emailEnc,
-    notes: `Captado via ${lead.source}. Contexto inicial: ${lead.demand || 'Não informado'}.`,
+    notes: combinedNotes,
     status: 'active',
   });
 
@@ -286,10 +353,11 @@ export async function enqueueBulkReactivationAction(payload: {
 
   for (let i = 0; i < leads.length; i++) {
     const l = leads[i];
+    const combinedContext = [l.demand, l.notes].filter(Boolean).join(' | ');
     const msg = await generateBemLeadReactivationMessage({
       tenantId: tenant.id,
       leadName: l.name,
-      demand: l.demand,
+      demand: combinedContext || null,
       modality: l.modality,
       angle: payload.angle,
       toneId: payload.toneId,

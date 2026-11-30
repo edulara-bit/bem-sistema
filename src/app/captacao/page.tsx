@@ -47,6 +47,7 @@ export default async function CaptacaoPage() {
     phone: decryptText(l.phoneEnc),
     email: l.emailEnc ? decryptText(l.emailEnc) : null,
     demand: l.demand,
+    notes: l.notes || '',
     preferredTime: l.preferredTime,
     modality: l.modality,
     stage: l.stage,
