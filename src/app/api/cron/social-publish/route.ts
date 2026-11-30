@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { publishSocialPostNow, syncSocialMetricsForTenant } from '@/lib/social/meta-graph';
 import { syncSocialInteractionsForTenant } from '@/lib/social/interactions';
 import { syncMetaAdCampaignsForTenant } from '@/lib/social/meta-ads';
+import { processDueLeadReactivations } from '@/lib/leads/reactivation';
 
 /**
  * Cron multi-tenant de Publicação Agendada e Sincronização de Métricas (Instagram & Facebook).
@@ -72,6 +73,8 @@ export async function GET(request: Request) {
       await syncMetaAdCampaignsForTenant(acc.tenantId);
     }
 
+    const leadQueue = await processDueLeadReactivations();
+
     return NextResponse.json({
       ok: true,
       publishedCount: publishResults.filter((r) => r.success).length,
@@ -79,6 +82,7 @@ export async function GET(request: Request) {
       metricsSynced,
       newInteractions,
       alertsSent,
+      leadReactivationsSent: leadQueue.sentCount,
     });
   } catch (err: any) {
     return NextResponse.json(

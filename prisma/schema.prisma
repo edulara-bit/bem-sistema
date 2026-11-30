@@ -205,12 +205,17 @@ model Lead {
   emailEnc      String?  // Criptografado AES-256-GCM
   demand        String?  // Queixa ou motivo da busca
   preferredTime String?  // Manhã, Tarde, Noite
-  modality      String   @default("online") // online, in_person
-  stage         String   @default("new_lead") // new_lead, contacted, scheduled, converted, lost
-  source        String   @default("pagina_publica") // pagina_publica, instagram, indicacao
-  notes         String?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  modality                String    @default("online") // online, in_person
+  stage                   String    @default("new_lead") // cold_lead, new_lead, contacted, scheduled, converted, lost
+  source                  String    @default("pagina_publica") // pagina_publica, whatsapp_antigo, instagram, indicacao
+  notes                   String?
+  lastContactedAt         DateTime?
+  reactivationStatus      String    @default("idle") // 'idle' | 'queued' | 'sent' | 'failed'
+  reactivationScheduledAt DateTime?
+  reactivationMessage     String?
+  reactivationError       String?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
 
   tenant        Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 

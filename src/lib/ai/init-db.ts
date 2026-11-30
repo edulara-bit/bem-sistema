@@ -589,6 +589,34 @@ export async function ensureAiTables(tenantId?: string) {
             `CREATE INDEX IF NOT EXISTS "SocialAdCampaign_tenantId_externalCampaignId_idx" ON "SocialAdCampaign"("tenantId", "externalCampaignId")`
           );
 
+          // Migrações silenciosas para Retomada Inteligente de Leads (Captação & Funil)
+          const leadCols = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
+            `PRAGMA table_info("Lead")`
+          );
+          if (!leadCols.some((c) => c.name === 'lastContactedAt')) {
+            await prisma.$executeRawUnsafe(`ALTER TABLE "Lead" ADD COLUMN "lastContactedAt" DATETIME`);
+          }
+          if (!leadCols.some((c) => c.name === 'reactivationStatus')) {
+            await prisma.$executeRawUnsafe(
+              `ALTER TABLE "Lead" ADD COLUMN "reactivationStatus" TEXT NOT NULL DEFAULT 'idle'`
+            );
+          }
+          if (!leadCols.some((c) => c.name === 'reactivationScheduledAt')) {
+            await prisma.$executeRawUnsafe(
+              `ALTER TABLE "Lead" ADD COLUMN "reactivationScheduledAt" DATETIME`
+            );
+          }
+          if (!leadCols.some((c) => c.name === 'reactivationMessage')) {
+            await prisma.$executeRawUnsafe(
+              `ALTER TABLE "Lead" ADD COLUMN "reactivationMessage" TEXT`
+            );
+          }
+          if (!leadCols.some((c) => c.name === 'reactivationError')) {
+            await prisma.$executeRawUnsafe(
+              `ALTER TABLE "Lead" ADD COLUMN "reactivationError" TEXT`
+            );
+          }
+
           // 1) Auto-seed e deduplicação automática de Emoções (remove registros duplicados preservando edições)
           const existingEmotions = await prisma.emotion.findMany({
             orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { sendWhatsAppMessage } from '@/lib/whatsapp';
 import { decryptText } from '@/lib/crypto';
+import { processDueLeadReactivations } from '@/lib/leads/reactivation';
 
 /**
  * Endpoint de disparo automático de lembretes (chamado pelo Cron a cada 15-30 minutos).
@@ -150,10 +151,13 @@ export async function GET(request: Request) {
       }
     }
 
+    const leadQueue = await processDueLeadReactivations();
+
     return NextResponse.json({
       success: true,
       timestamp: now.toISOString(),
       totalSent,
+      leadReactivationsSent: leadQueue.sentCount,
       details: results,
     });
   } catch (err: any) {
