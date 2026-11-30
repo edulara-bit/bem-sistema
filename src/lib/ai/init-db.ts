@@ -617,6 +617,27 @@ export async function ensureAiTables(tenantId?: string) {
             );
           }
 
+          await prisma.$executeRawUnsafe(`
+            CREATE TABLE IF NOT EXISTS "PersonalEvent" (
+              "id" TEXT NOT NULL PRIMARY KEY,
+              "tenantId" TEXT NOT NULL,
+              "title" TEXT NOT NULL,
+              "description" TEXT,
+              "startAt" DATETIME NOT NULL,
+              "endAt" DATETIME NOT NULL,
+              "durationMinutes" INTEGER NOT NULL DEFAULT 60,
+              "notifyWhatsapp" BOOLEAN NOT NULL DEFAULT true,
+              "reminder24hSent" BOOLEAN NOT NULL DEFAULT false,
+              "reminder2hSent" BOOLEAN NOT NULL DEFAULT false,
+              "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              CONSTRAINT "PersonalEvent_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "Tenant" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+            )
+          `);
+          await prisma.$executeRawUnsafe(
+            `CREATE INDEX IF NOT EXISTS "PersonalEvent_tenantId_startAt_endAt_idx" ON "PersonalEvent"("tenantId", "startAt", "endAt")`
+          );
+
           // 1) Auto-seed e deduplicação automática de Emoções (remove registros duplicados preservando edições)
           const existingEmotions = await prisma.emotion.findMany({
             orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],

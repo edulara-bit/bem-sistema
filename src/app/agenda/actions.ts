@@ -1,8 +1,9 @@
 'use server';
 
-import { getTenantDb } from '@/lib/prisma';
+import { prisma, getTenantDb } from '@/lib/prisma';
 import { getCurrentTenant } from '@/lib/current-tenant';
 import { revalidatePath } from 'next/cache';
+import { ensurePersonalEventSchema, formatAppointmentDateTime } from '@/lib/schedule-utils';
 
 export async function createAppointmentAction(formData: FormData) {
   const tenant = await getCurrentTenant();
@@ -17,6 +18,23 @@ export async function createAppointmentAction(formData: FormData) {
 
   const scheduledAt = new Date(`${dateStr}T${timeStr}:00-03:00`);
   const isRetroactive = scheduledAt.getTime() < Date.now();
+
+  if (!isRetroactive) {
+    await ensurePersonalEventSchema();
+    const slotEnd = new Date(scheduledAt.getTime() + 50 * 60 * 1000);
+    const conflictingEvent = await prisma.personalEvent.findFirst({
+      where: {
+        tenantId: tenant.id,
+        startAt: { lt: slotEnd },
+        endAt: { gt: scheduledAt },
+      },
+    });
+    if (conflictingEvent) {
+      throw new Error(
+        `Este horário está reservado pelo seu evento pessoal "${conflictingEvent.title}".`
+      );
+    }
+  }
 
   const db = getTenantDb(tenant.id);
 
@@ -82,6 +100,161 @@ export async function rescheduleAppointmentAction(id: string, newDate: string, n
   revalidatePath('/agenda');
   revalidatePath('/pacientes');
   revalidatePath('/financeiro');
+  revalidatePath('/');
+  return { success: true };
+}
+
+export async function createPersonalEventAction(payload: {
+  title: string;
+  description?: string;
+  date: string;
+  startTime: string;
+  durationMinutes: number;
+  notifyWhatsapp: boolean;
+}) {
+  const tenant = await getCurrentTenant();
+  if (!tenant) throw new Error('Consultório não encontrado.');
+  await ensurePersonalEventSchema();
+
+  const cleanTitle = String(payload.title || '').trim();
+  if (!cleanTitle || !payload.date || !payload.startTime) {
+    throw new Error('Informe o motivo/título do evento, a data e o horário de início.');
+  }
+
+  const durationMinutes = Math.max(30, Math.min(1440, Number(payload.durationMinutes || 60)));
+  const startAt = new Date(`${payload.date}T${payload.startTime}:00-03:00`);
+  if (Number.isNaN(startAt.getTime())) {
+    throw new Error('Data ou horário inválido.');
+  }
+  const endAt = new Date(startAt.getTime() + durationMinutes * 60 * 1000);
+  const isPast = startAt.getTime() <= Date.now();
+
+  // Verifica se há alguma sessão de paciente ativa colidindo com [startAt, endAt)
+  const daySearchStart = new Date(startAt.getTime() - 2 * 60 * 60 * 1000);
+  const nearbyApps = await prisma.appointment.findMany({
+    where: {
+      tenantId: tenant.id,
+      status: { notIn: ['cancelled'] },
+      scheduledAt: { gte: daySearchStart, lt: endAt },
+    },
+    include: { patient: true },
+  });
+
+  const conflictApp = nearbyApps.find((app) => {
+    const appStart = new Date(app.scheduledAt);
+    const appEnd = new Date(appStart.getTime() + (app.durationMin || 50) * 60 * 1000);
+    return appStart < endAt && appEnd > startAt;
+  });
+
+  if (conflictApp) {
+    const parts = formatAppointmentDateTime(conflictApp.scheduledAt);
+    throw new Error(
+      `Conflito na agenda: você já possui sessão marcada com ${conflictApp.patient.name} às ${parts.timeStr} neste período.`
+    );
+  }
+
+  const ev = await prisma.personalEvent.create({
+    data: {
+      tenantId: tenant.id,
+      title: cleanTitle,
+      description: payload.description?.trim() || null,
+      startAt,
+      endAt,
+      durationMinutes,
+      notifyWhatsapp: Boolean(payload.notifyWhatsapp),
+      reminder24hSent: isPast,
+      reminder2hSent: isPast,
+    },
+  });
+
+  revalidatePath('/agenda');
+  revalidatePath('/cockpit');
+  revalidatePath('/');
+  return { success: true, eventId: ev.id };
+}
+
+export async function updatePersonalEventAction(payload: {
+  id: string;
+  title: string;
+  description?: string;
+  date: string;
+  startTime: string;
+  durationMinutes: number;
+  notifyWhatsapp: boolean;
+}) {
+  const tenant = await getCurrentTenant();
+  if (!tenant) throw new Error('Consultório não encontrado.');
+  await ensurePersonalEventSchema();
+
+  const existing = await prisma.personalEvent.findFirst({
+    where: { id: payload.id, tenantId: tenant.id },
+  });
+  if (!existing) {
+    throw new Error('Evento pessoal não encontrado.');
+  }
+
+  const cleanTitle = String(payload.title || '').trim();
+  const durationMinutes = Math.max(30, Math.min(1440, Number(payload.durationMinutes || 60)));
+  const startAt = new Date(`${payload.date}T${payload.startTime}:00-03:00`);
+  const endAt = new Date(startAt.getTime() + durationMinutes * 60 * 1000);
+
+  const daySearchStart = new Date(startAt.getTime() - 2 * 60 * 60 * 1000);
+  const nearbyApps = await prisma.appointment.findMany({
+    where: {
+      tenantId: tenant.id,
+      status: { notIn: ['cancelled'] },
+      scheduledAt: { gte: daySearchStart, lt: endAt },
+    },
+    include: { patient: true },
+  });
+
+  const conflictApp = nearbyApps.find((app) => {
+    const appStart = new Date(app.scheduledAt);
+    const appEnd = new Date(appStart.getTime() + (app.durationMin || 50) * 60 * 1000);
+    return appStart < endAt && appEnd > startAt;
+  });
+
+  if (conflictApp) {
+    const parts = formatAppointmentDateTime(conflictApp.scheduledAt);
+    throw new Error(
+      `Conflito na agenda: você já possui sessão marcada com ${conflictApp.patient.name} às ${parts.timeStr} neste período.`
+    );
+  }
+
+  const dateChanged = existing.startAt.getTime() !== startAt.getTime();
+  const isPast = startAt.getTime() <= Date.now();
+
+  await prisma.personalEvent.update({
+    where: { id: existing.id },
+    data: {
+      title: cleanTitle,
+      description: payload.description?.trim() || null,
+      startAt,
+      endAt,
+      durationMinutes,
+      notifyWhatsapp: Boolean(payload.notifyWhatsapp),
+      reminder24hSent: dateChanged ? isPast : existing.reminder24hSent,
+      reminder2hSent: dateChanged ? isPast : existing.reminder2hSent,
+    },
+  });
+
+  revalidatePath('/agenda');
+  revalidatePath('/cockpit');
+  revalidatePath('/');
+  return { success: true };
+}
+
+export async function deletePersonalEventAction(id: string) {
+  const tenant = await getCurrentTenant();
+  if (!tenant) throw new Error('Consultório não encontrado.');
+  await ensurePersonalEventSchema();
+
+  await prisma.personalEvent.deleteMany({
+    where: { id, tenantId: tenant.id },
+  });
+
+  revalidatePath('/agenda');
+  revalidatePath('/cockpit');
   revalidatePath('/');
   return { success: true };
 }

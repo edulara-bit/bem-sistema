@@ -1,13 +1,18 @@
-import { getTenantDb } from '@/lib/prisma';
+import { prisma, getTenantDb } from '@/lib/prisma';
 import { getCurrentTenant } from '@/lib/current-tenant';
-import { getAdminWeeklySchedule, getTenantWeeklyRules, formatAppointmentDateTime } from '@/lib/schedule-utils';
+import {
+  ensurePersonalEventSchema,
+  getAdminWeeklySchedule,
+  getTenantWeeklyRules,
+  formatAppointmentDateTime,
+} from '@/lib/schedule-utils';
 import { AgendaView } from './AgendaView';
 
 function getMondayOfBrazilDate(dateInput = new Date()) {
   const { dateStr } = formatAppointmentDateTime(dateInput);
   const [y, m, d] = dateStr.split('-').map(Number);
   const date = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
-  const day = date.getUTCDay(); // 0 = Domingo, 1 = Segunda...
+  const day = date.getUTCDay();
   const diff = date.getUTCDate() - day + (day === 0 ? -6 : 1);
   const monday = new Date(Date.UTC(y, m - 1, diff, 12, 0, 0));
   return monday.toISOString().split('T')[0];
@@ -21,22 +26,45 @@ export default async function AgendaPage({
   const tenant = await getCurrentTenant();
   if (!tenant) return <div>Tenant não encontrado.</div>;
 
+  await ensurePersonalEventSchema();
   const { week } = await searchParams;
 
-  // Determina a Segunda-Feira da semana em visualização
   let weekStartDateStr = week;
   if (!weekStartDateStr) {
     weekStartDateStr = getMondayOfBrazilDate(new Date());
   }
 
   const db = getTenantDb(tenant.id);
-  const appointments = (await db.appointments.findMany()) as any[];
-  const rawPatients = await db.patients.findMany();
+  const [appointments, rawPatients, personalEventsRaw] = await Promise.all([
+    db.appointments.findMany() as Promise<any[]>,
+    db.patients.findMany(),
+    prisma.personalEvent.findMany({
+      where: { tenantId: tenant.id },
+      orderBy: { startAt: 'asc' },
+    }),
+  ]);
 
   const patients = rawPatients.map((p) => ({
     id: p.id,
     name: p.name,
   }));
+
+  const personalEvents = personalEventsRaw.map((ev) => {
+    const startParts = formatAppointmentDateTime(ev.startAt);
+    const endParts = formatAppointmentDateTime(ev.endAt);
+    return {
+      id: ev.id,
+      title: ev.title,
+      description: ev.description || '',
+      startAtIso: ev.startAt.toISOString(),
+      dateStr: startParts.dateStr,
+      displayDate: startParts.displayDate,
+      startTime: startParts.timeStr,
+      endTime: endParts.timeStr,
+      durationMinutes: ev.durationMinutes,
+      notifyWhatsapp: ev.notifyWhatsapp,
+    };
+  });
 
   const { dateStr: todayStr } = formatAppointmentDateTime(new Date());
   const weeklySchedule = await getAdminWeeklySchedule(tenant.id, weekStartDateStr);
@@ -46,6 +74,7 @@ export default async function AgendaPage({
   return (
     <AgendaView
       appointments={appointments}
+      personalEvents={personalEvents}
       patients={patients}
       weeklySchedule={weeklySchedule}
       blockedDates={blockedDates}

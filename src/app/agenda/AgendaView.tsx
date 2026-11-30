@@ -27,7 +27,10 @@ import {
   CalendarClock,
   RotateCcw,
   Trash2,
-  AlertTriangle
+  AlertTriangle,
+  Bookmark,
+  Edit3,
+  Bell
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -41,9 +44,12 @@ import {
   toggleSlotBlockAction,
   blockFullDateAction,
   unblockFullDateAction,
-  saveWeeklyRulesAction
+  saveWeeklyRulesAction,
+  createPersonalEventAction,
+  updatePersonalEventAction,
+  deletePersonalEventAction
 } from './actions';
-import { DAY_NAMES, formatAppointmentDateTime } from '@/lib/schedule-utils';
+import { DAY_NAMES, formatAppointmentDateTime, formatDurationLabel } from '@/lib/schedule-utils';
 
 interface Patient {
   id: string;
@@ -66,8 +72,22 @@ interface Appointment {
   };
 }
 
+interface PersonalEventItem {
+  id: string;
+  title: string;
+  description: string;
+  startAtIso: string;
+  dateStr: string;
+  displayDate: string;
+  startTime: string;
+  endTime: string;
+  durationMinutes: number;
+  notifyWhatsapp: boolean;
+}
+
 interface AgendaViewProps {
   appointments: Appointment[];
+  personalEvents?: PersonalEventItem[];
   patients: Patient[];
   weeklySchedule: {
     weekStartStr: string;
@@ -93,6 +113,7 @@ interface AgendaViewProps {
 
 export function AgendaView({
   appointments,
+  personalEvents = [],
   patients,
   weeklySchedule,
   blockedDates,
@@ -116,6 +137,16 @@ export function AgendaView({
 
   // Modais
   const [showModal, setShowModal] = useState(false);
+  const [showPersonalModal, setShowPersonalModal] = useState(false);
+  const [editingPersonalId, setEditingPersonalId] = useState<string | null>(null);
+  const [personalTitle, setPersonalTitle] = useState('');
+  const [personalDesc, setPersonalDesc] = useState('');
+  const [personalDate, setPersonalDate] = useState('');
+  const [personalStartTime, setPersonalStartTime] = useState('19:00');
+  const [personalDurationMin, setPersonalDurationMin] = useState('180');
+  const [personalNotifyWa, setPersonalNotifyWa] = useState(true);
+  const [isSavingPersonal, setIsSavingPersonal] = useState(false);
+
   const [showShareModal, setShowShareModal] = useState(false);
   const [selectedPatientForShare, setSelectedPatientForShare] = useState<string>(patients[0]?.id || '');
   const [copiedLink, setCopiedLink] = useState(false);
@@ -169,6 +200,96 @@ export function AgendaView({
   const handleCurrentWeek = () => {
     router.push('/agenda');
   };
+
+  const openNewPersonalEventModal = (prefillDate?: string, prefillTime?: string) => {
+    setEditingPersonalId(null);
+    setPersonalTitle('');
+    setPersonalDesc('');
+    setPersonalDate(prefillDate || todayStr);
+    setPersonalStartTime(prefillTime || '19:00');
+    setPersonalDurationMin('60');
+    setPersonalNotifyWa(true);
+    setShowPersonalModal(true);
+  };
+
+  const openEditPersonalEventModal = (ev: {
+    id: string;
+    title: string;
+    description?: string | null;
+    dateStr: string;
+    startTime: string;
+    durationMinutes: number;
+    notifyWhatsapp: boolean;
+  }) => {
+    setEditingPersonalId(ev.id);
+    setPersonalTitle(ev.title);
+    setPersonalDesc(ev.description || '');
+    setPersonalDate(ev.dateStr);
+    setPersonalStartTime(ev.startTime);
+    setPersonalDurationMin(String(ev.durationMinutes || 60));
+    setPersonalNotifyWa(ev.notifyWhatsapp);
+    setShowPersonalModal(true);
+  };
+
+  const handleSavePersonalEvent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSavingPersonal(true);
+    try {
+      const payload = {
+        title: personalTitle,
+        description: personalDesc,
+        date: personalDate,
+        startTime: personalStartTime,
+        durationMinutes: Number(personalDurationMin || 60),
+        notifyWhatsapp: personalNotifyWa,
+      };
+      if (editingPersonalId) {
+        await updatePersonalEventAction({ id: editingPersonalId, ...payload });
+      } else {
+        await createPersonalEventAction(payload);
+      }
+      setShowPersonalModal(false);
+      router.refresh();
+    } catch (err: any) {
+      alert(err?.message || 'Erro ao salvar evento pessoal.');
+    } finally {
+      setIsSavingPersonal(false);
+    }
+  };
+
+  const handleDeletePersonalEvent = async (id: string, title: string) => {
+    if (!window.confirm(`Deseja remover o evento pessoal "${title}" e liberar os horários reservados?`)) {
+      return;
+    }
+    try {
+      await deletePersonalEventAction(id);
+      router.refresh();
+    } catch (err: any) {
+      alert(err?.message || 'Erro ao remover evento.');
+    }
+  };
+
+  // Cálculo em tempo real dos horários que serão bloqueados no modal de Evento Pessoal
+  const personalPreviewInfo = (() => {
+    if (!personalDate || !personalStartTime) return null;
+    const dur = Math.max(30, Number(personalDurationMin || 60));
+    const s = new Date(`${personalDate}T${personalStartTime}:00-03:00`);
+    if (Number.isNaN(s.getTime())) return null;
+    const end = new Date(s.getTime() + dur * 60 * 1000);
+    const endParts = formatAppointmentDateTime(end);
+    const blockedHours: string[] = [];
+    let c = new Date(s.getTime());
+    let guard = 0;
+    while (c < end && guard < 24) {
+      blockedHours.push(formatAppointmentDateTime(c).timeStr);
+      c = new Date(c.getTime() + 60 * 60 * 1000);
+      guard++;
+    }
+    return {
+      endTime: endParts.timeStr,
+      blockedHours,
+    };
+  })();
 
   // Toggle de bloqueio de horário avulso
   const handleToggleSlotBlock = async (date: string, time: string) => {
@@ -371,6 +492,16 @@ export function AgendaView({
             <span>Enviar Link de Reserva</span>
           </button>
 
+          {/* Botão de evento pessoal (bloqueia múltiplos horários + lembrete WhatsApp) */}
+          <button
+            type="button"
+            onClick={() => openNewPersonalEventModal()}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-700 text-white text-xs font-semibold hover:bg-indigo-800 transition-all shadow-sm"
+          >
+            <Bookmark className="w-4 h-4" />
+            <span>+ Evento Pessoal</span>
+          </button>
+
           {/* Botão de nova sessão manual */}
           <button
             onClick={() => setShowModal(true)}
@@ -457,15 +588,18 @@ export function AgendaView({
             </div>
 
             {/* Legenda dos Cards */}
-            <div className="flex items-center gap-3 text-[11px] font-medium text-[#6B726B]">
+            <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium text-[#6B726B]">
               <span className="flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#1F4D36]" /> Agendado
+                <span className="w-2.5 h-2.5 rounded-full bg-[#1F4D36]" /> Sessão Paciente
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-full bg-indigo-600" /> Evento Pessoal
               </span>
               <span className="flex items-center gap-1">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 border border-emerald-600" /> Livre (Clique p/ bloquear)
               </span>
               <span className="flex items-center gap-1">
-                <span className="w-2.5 h-2.5 rounded-full bg-red-400" /> Bloqueado (Clique p/ liberar)
+                <span className="w-2.5 h-2.5 rounded-full bg-red-400" /> Bloqueio Avulso
               </span>
             </div>
           </div>
@@ -580,6 +714,46 @@ export function AgendaView({
                           );
                         }
 
+                        // CASO 1.5: Horário Reservado por Evento Pessoal do Terapeuta
+                        if (slot.reason === 'personal_event' && slot.personalEvent) {
+                          const ev = slot.personalEvent;
+                          return (
+                            <div
+                              key={slot.time}
+                              className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-950 text-xs shadow-2xs space-y-1"
+                            >
+                              <div className="flex items-center justify-between font-bold">
+                                <span>{slot.time}</span>
+                                <span className="text-[9px] bg-indigo-200/80 text-indigo-900 px-1.5 py-0.5 rounded font-bold">
+                                  Pessoal
+                                </span>
+                              </div>
+                              <div className="font-bold truncate text-[11px]" title={ev.title}>
+                                {ev.title}
+                              </div>
+                              <div className="text-[10px] text-indigo-700">
+                                {ev.startTime} às {ev.endTime}
+                              </div>
+                              <div className="flex items-center justify-between pt-1 border-t border-indigo-200/70 text-[10px] font-semibold">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditPersonalEventModal(ev)}
+                                  className="text-indigo-800 hover:underline"
+                                >
+                                  Editar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeletePersonalEvent(ev.id, ev.title)}
+                                  className="text-red-600 hover:underline"
+                                >
+                                  Liberar
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        }
+
                         // CASO 2: Horário Bloqueado / Indisponível
                         if (slot.reason === 'blocked' || slot.reason === 'holiday') {
                           return (
@@ -639,9 +813,78 @@ export function AgendaView({
         </div>
       )}
 
-      {/* ================= ABA 2: LISTA TRADICIONAL DE SESSÕES ================= */}
+      {/* ================= ABA 2: LISTA TRADICIONAL DE SESSÕES & EVENTOS PESSOAIS ================= */}
       {activeTab === 'list' && (
-        <div className="space-y-4">
+        <div className="space-y-5">
+          {personalEvents.length > 0 && (
+            <div className="bg-white p-5 rounded-2xl border border-indigo-200 shadow-sm space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-bold text-indigo-950 flex items-center gap-1.5">
+                    <Bookmark className="w-4 h-4 text-indigo-700" />
+                    Meus Eventos & Compromissos Pessoais ({personalEvents.length})
+                  </h3>
+                  <p className="text-xs text-[#6B726B]">
+                    Estes períodos ficam bloqueados para pacientes e enviam lembrete ao seu WhatsApp (24h e 2h antes).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openNewPersonalEventModal()}
+                  className="px-3 py-1.5 rounded-xl bg-indigo-700 text-white text-xs font-bold hover:bg-indigo-800"
+                >
+                  + Novo Evento
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {personalEvents.map((ev) => (
+                  <div
+                    key={ev.id}
+                    className="p-3.5 rounded-xl bg-indigo-50/60 border border-indigo-200/80 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-indigo-950 truncate">
+                          {ev.title}
+                        </span>
+                        {ev.notifyWhatsapp && (
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white text-indigo-800 border border-indigo-200">
+                            🔔 WhatsApp 24h/2h
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] font-medium text-indigo-800">
+                        📅 {ev.displayDate} • ⏰ {ev.startTime} às {ev.endTime} ({formatDurationLabel(ev.durationMinutes)})
+                      </p>
+                      {ev.description && (
+                        <p className="text-[11px] text-[#525A54] truncate">{ev.description}</p>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openEditPersonalEventModal(ev)}
+                        className="p-1.5 rounded-lg bg-white border border-indigo-200 text-indigo-800 hover:bg-indigo-100"
+                        title="Editar evento pessoal"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeletePersonalEvent(ev.id, ev.title)}
+                        className="p-1.5 rounded-lg bg-white border border-red-200 text-red-600 hover:bg-red-50"
+                        title="Excluir e liberar horários"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-[#E8E5DF] shadow-sm">
             <div>
               <h2 className="text-sm font-bold text-[#222924]">Lista de Consultas</h2>
@@ -1498,6 +1741,155 @@ export function AgendaView({
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* MODAL: Novo / Editar Evento Pessoal na Agenda */}
+      {showPersonalModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 backdrop-blur-xs">
+          <form
+            onSubmit={handleSavePersonalEvent}
+            className="bg-white w-full max-w-lg rounded-2xl p-6 shadow-xl border border-[#E8E5DF] space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between border-b border-[#E8E5DF] pb-3">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-indigo-100 text-indigo-800 flex items-center justify-center">
+                  <Bookmark className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-[#222924] text-base">
+                    {editingPersonalId ? 'Editar Evento Pessoal' : 'Novo Evento Pessoal na Agenda'}
+                  </h3>
+                  <p className="text-[11px] text-[#6B726B]">
+                    Identifica o motivo na sua grade, bloqueia os horários para pacientes e avisa seu WhatsApp.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPersonalModal(false)}
+                className="text-gray-400 hover:text-gray-600 text-base"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div>
+              <label className="block font-bold text-[#222924] mb-1">
+                Motivo / Nome do Evento Pessoal *
+              </label>
+              <input
+                type="text"
+                required
+                value={personalTitle}
+                onChange={(e) => setPersonalTitle(e.target.value)}
+                placeholder="Ex: Curso de Formação, Consulta Médica, Compromisso Familiar..."
+                className="w-full px-3.5 py-2.5 rounded-xl border border-[#D8D3C8] text-[#222924] font-semibold"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block font-bold text-[#222924] mb-1">Data *</label>
+                <input
+                  type="date"
+                  required
+                  value={personalDate}
+                  onChange={(e) => setPersonalDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[#D8D3C8] bg-white"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#222924] mb-1">Início *</label>
+                <input
+                  type="time"
+                  required
+                  value={personalStartTime}
+                  onChange={(e) => setPersonalStartTime(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[#D8D3C8] bg-white font-semibold"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-[#222924] mb-1">Duração *</label>
+                <select
+                  value={personalDurationMin}
+                  onChange={(e) => setPersonalDurationMin(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[#D8D3C8] bg-white font-bold text-indigo-900"
+                >
+                  <option value="60">1 hora</option>
+                  <option value="90">1h 30min</option>
+                  <option value="120">2 horas</option>
+                  <option value="180">3 horas</option>
+                  <option value="240">4 horas</option>
+                  <option value="300">5 horas</option>
+                  <option value="360">6 horas</option>
+                  <option value="480">8 horas (Turno)</option>
+                  <option value="600">10 horas</option>
+                </select>
+              </div>
+            </div>
+
+            {personalPreviewInfo && (
+              <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-950 space-y-1">
+                <p className="font-bold">
+                  🔒 Período reservado: das {personalStartTime} às {personalPreviewInfo.endTime}
+                </p>
+                <p className="text-[11px] text-indigo-800">
+                  Horários que ficarão bloqueados automaticamente na agenda:{' '}
+                  <strong>{personalPreviewInfo.blockedHours.join(', ')}</strong>
+                </p>
+              </div>
+            )}
+
+            <div>
+              <label className="block font-bold text-[#222924] mb-1">
+                Local / Link / Observações (Opcional — enviado junto no lembrete WhatsApp)
+              </label>
+              <textarea
+                rows={2}
+                value={personalDesc}
+                onChange={(e) => setPersonalDesc(e.target.value)}
+                placeholder="Ex: Aula ao vivo pelo Zoom / Endereço do evento..."
+                className="w-full p-3 rounded-xl border border-[#D8D3C8] bg-[#FBF9F5]"
+              />
+            </div>
+
+            <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[#FBF9F5] border border-[#E8E5DF] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={personalNotifyWa}
+                onChange={(e) => setPersonalNotifyWa(e.target.checked)}
+                className="rounded border-gray-300 text-indigo-700"
+              />
+              <span className="font-medium text-[#222924] flex items-center gap-1.5">
+                <Bell className="w-3.5 h-3.5 text-indigo-700" />
+                Me avisar no meu WhatsApp <strong>24 horas antes</strong> e <strong>2 horas antes</strong> deste evento
+              </span>
+            </label>
+
+            <div className="pt-3 flex items-center justify-end gap-2 border-t border-[#E8E5DF]">
+              <button
+                type="button"
+                onClick={() => setShowPersonalModal(false)}
+                className="px-4 py-2 rounded-xl border border-[#E8E5DF] text-[#6B726B] font-semibold hover:bg-gray-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingPersonal}
+                className="px-5 py-2.5 rounded-xl bg-indigo-700 text-white font-bold hover:bg-indigo-800 disabled:opacity-50 shadow-sm"
+              >
+                {isSavingPersonal
+                  ? 'Salvando...'
+                  : editingPersonalId
+                  ? 'Salvar Alterações'
+                  : 'Reservar na Agenda'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

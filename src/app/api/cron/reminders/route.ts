@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { sendWhatsAppMessage } from '@/lib/whatsapp';
 import { decryptText } from '@/lib/crypto';
 import { processDueLeadReactivations } from '@/lib/leads/reactivation';
+import { processPersonalEventReminders } from '@/lib/schedule-utils';
 
 /**
  * Endpoint de disparo automático de lembretes (chamado pelo Cron a cada 15-30 minutos).
@@ -151,14 +152,18 @@ export async function GET(request: Request) {
       }
     }
 
-    const leadQueue = await processDueLeadReactivations();
+    const [leadQueue, personalReminders] = await Promise.all([
+      processDueLeadReactivations(),
+      processPersonalEventReminders(),
+    ]);
 
     return NextResponse.json({
       success: true,
       timestamp: now.toISOString(),
-      totalSent,
+      totalSent: totalSent + personalReminders.sentCount,
+      personalEventsSent: personalReminders.sentCount,
       leadReactivationsSent: leadQueue.sentCount,
-      details: results,
+      details: [...results, ...personalReminders.details],
     });
   } catch (err: any) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });

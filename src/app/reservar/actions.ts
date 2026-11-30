@@ -2,7 +2,7 @@
 
 import { prisma, getTenantDb } from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
-import { formatAppointmentDateTime } from '@/lib/schedule-utils';
+import { ensurePersonalEventSchema, formatAppointmentDateTime } from '@/lib/schedule-utils';
 
 export async function bookPatientSlotAction(payload: {
   patientId: string;
@@ -81,6 +81,23 @@ export async function bookPatientSlotAction(payload: {
       return {
         success: false,
         error: 'Este horário específico está indisponível. Por favor, selecione outro horário.',
+      };
+    }
+
+    // 5.5 Validação de conflito com Evento Pessoal do terapeuta
+    await ensurePersonalEventSchema();
+    const slotEnd = new Date(scheduledAt.getTime() + 50 * 60 * 1000);
+    const conflictingPersonal = await prisma.personalEvent.findFirst({
+      where: {
+        tenantId: tenant.id,
+        startAt: { lt: slotEnd },
+        endAt: { gt: scheduledAt },
+      },
+    });
+    if (conflictingPersonal) {
+      return {
+        success: false,
+        error: 'Este horário está reservado e indisponível. Por favor, escolha outro horário.',
       };
     }
 

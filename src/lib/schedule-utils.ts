@@ -1,15 +1,29 @@
 import { prisma } from './prisma';
+import { sendWhatsAppMessage } from './whatsapp';
+
+export interface PersonalEventSlotInfo {
+  id: string;
+  title: string;
+  description?: string | null;
+  dateStr: string;
+  startTime: string;
+  endTime: string;
+  durationMinutes: number;
+  notifyWhatsapp: boolean;
+}
 
 export interface TimeSlot {
   time: string;
   available: boolean;
-  reason?: 'booked' | 'blocked' | 'past' | 'holiday';
+  reason?: 'booked' | 'blocked' | 'past' | 'holiday' | 'personal_event';
+  blockReason?: string | null;
   appointment?: {
     id: string;
     patientName: string;
     modality: string;
     status: string;
   };
+  personalEvent?: PersonalEventSlotInfo;
 }
 
 export interface DaySchedule {
@@ -35,6 +49,37 @@ export const DEFAULT_WEEK_HOURS: Record<number, string[]> = {
 
 export const DAY_NAMES = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 export const DAY_NAMES_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+
+let personalEventSchemaEnsured = false;
+
+export async function ensurePersonalEventSchema() {
+  if (personalEventSchemaEnsured) return;
+  try {
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "PersonalEvent" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "tenantId" TEXT NOT NULL,
+        "title" TEXT NOT NULL,
+        "description" TEXT,
+        "startAt" DATETIME NOT NULL,
+        "endAt" DATETIME NOT NULL,
+        "durationMinutes" INTEGER NOT NULL DEFAULT 60,
+        "notifyWhatsapp" BOOLEAN NOT NULL DEFAULT true,
+        "reminder24hSent" BOOLEAN NOT NULL DEFAULT false,
+        "reminder2hSent" BOOLEAN NOT NULL DEFAULT false,
+        "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "PersonalEvent_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "Tenant" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+      )
+    `);
+    await prisma.$executeRawUnsafe(
+      `CREATE INDEX IF NOT EXISTS "PersonalEvent_tenantId_startAt_endAt_idx" ON "PersonalEvent"("tenantId", "startAt", "endAt")`
+    );
+    personalEventSchemaEnsured = true;
+  } catch {
+    // silencioso
+  }
+}
 
 /**
  * Converte qualquer Date para YYYY-MM-DD e HH:mm estritamente no fuso horário de São Paulo (America/Sao_Paulo).
@@ -64,6 +109,30 @@ export function formatAppointmentDateTime(dateInput: Date | string) {
   return { dateStr, timeStr, displayDate };
 }
 
+export function formatDurationLabel(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h > 0 && m > 0) return `${h}h${m.toString().padStart(2, '0')}`;
+  if (h > 0) return `${h} ${h === 1 ? 'hora' : 'horas'}`;
+  return `${m} min`;
+}
+
+/**
+ * Verifica se um slot de atendimento (ex: 19:00 com 50min de duração) colide com um intervalo [startAt, endAt).
+ * Ex: Evento das 19:00 às 22:00 (3h) bloqueia 19:00, 20:00 e 21:00 e mantém 22:00 livre.
+ */
+export function doesSlotOverlapInterval(
+  dateStr: string,
+  timeStr: string,
+  startAt: Date,
+  endAt: Date,
+  slotDurationMinutes = 50
+): boolean {
+  const slotStart = new Date(`${dateStr}T${timeStr}:00-03:00`);
+  const slotEnd = new Date(slotStart.getTime() + slotDurationMinutes * 60 * 1000);
+  return slotStart < endAt && slotEnd > startAt;
+}
+
 /**
  * Obtém os horários configurados para os dias da semana de um terapeuta.
  */
@@ -78,7 +147,12 @@ export async function getTenantWeeklyRules(tenantId: string) {
     if (rule) {
       config[d] = {
         enabled: rule.enabled,
-        hours: rule.hours ? rule.hours.split(',').map((h) => h.trim()).filter(Boolean) : [],
+        hours: rule.hours
+          ? rule.hours
+              .split(',')
+              .map((h) => h.trim())
+              .filter(Boolean)
+          : [],
       };
     } else {
       const defaultHours = DEFAULT_WEEK_HOURS[d] || [];
@@ -94,11 +168,12 @@ export async function getTenantWeeklyRules(tenantId: string) {
 
 /**
  * Retorna os dias e horários para agendamento online do paciente (Exatamente 30 dias / 1 mês).
+ * Bloqueia automaticamente todos os horários ocupados por Eventos Pessoais do terapeuta.
  */
 export async function getPatientBookingAvailability(tenantId: string): Promise<DaySchedule[]> {
+  await ensurePersonalEventSchema();
   const weeklyRules = await getTenantWeeklyRules(tenantId);
 
-  // Período: hoje até hoje + 30 dias
   const now = new Date();
   const startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const endDate = new Date(startDate);
@@ -107,33 +182,34 @@ export async function getPatientBookingAvailability(tenantId: string): Promise<D
   const startStr = startDate.toISOString().split('T')[0];
   const endStr = endDate.toISOString().split('T')[0];
 
-  // Buscar datas bloqueadas (feriados / recesso)
-  const blockedDates = await prisma.blockedDate.findMany({
-    where: {
-      tenantId,
-      date: { gte: startStr, lte: endStr },
-    },
-  });
-  const blockedDatesMap = new Map(blockedDates.map((b) => [b.date, b.reason || 'Data indisponível']));
+  const [blockedDates, blockedSlots, appointments, personalEvents] = await Promise.all([
+    prisma.blockedDate.findMany({
+      where: { tenantId, date: { gte: startStr, lte: endStr } },
+    }),
+    prisma.blockedSlot.findMany({
+      where: { tenantId, date: { gte: startStr, lte: endStr } },
+    }),
+    prisma.appointment.findMany({
+      where: {
+        tenantId,
+        scheduledAt: { gte: startDate, lte: new Date(endDate.getTime() + 86400000) },
+        status: { notIn: ['cancelled'] },
+      },
+      include: { patient: true },
+    }),
+    prisma.personalEvent.findMany({
+      where: {
+        tenantId,
+        endAt: { gt: startDate },
+        startAt: { lt: new Date(endDate.getTime() + 86400000) },
+      },
+    }),
+  ]);
 
-  // Buscar horários específicos bloqueados
-  const blockedSlots = await prisma.blockedSlot.findMany({
-    where: {
-      tenantId,
-      date: { gte: startStr, lte: endStr },
-    },
-  });
+  const blockedDatesMap = new Map(
+    blockedDates.map((b) => [b.date, b.reason || 'Data indisponível'])
+  );
   const blockedSlotsSet = new Set(blockedSlots.map((s) => `${s.date}_${s.time}`));
-
-  // Buscar agendamentos existentes (não cancelados)
-  const appointments = await prisma.appointment.findMany({
-    where: {
-      tenantId,
-      scheduledAt: { gte: startDate, lte: new Date(endDate.getTime() + 86400000) },
-      status: { notIn: ['cancelled'] },
-    },
-    include: { patient: true },
-  });
 
   const bookedSlotsMap = new Map<string, any>();
   for (const app of appointments) {
@@ -156,17 +232,18 @@ export async function getPatientBookingAvailability(tenantId: string): Promise<D
     if (dayRule.enabled && !isHoliday) {
       for (const time of dayRule.hours) {
         const slotKey = `${dateStr}_${time}`;
-        
-        // Verifica se é no passado (se a data for hoje)
-        const [hours, mins] = time.split(':').map(Number);
-        const slotDateTime = new Date(current.getFullYear(), current.getMonth(), current.getDate(), hours, mins);
-        const isPast = slotDateTime <= now;
+        const slotStart = new Date(`${dateStr}T${time}:00-03:00`);
+        const isPast = slotStart <= now;
+
+        const hasPersonalConflict = personalEvents.some((ev) =>
+          doesSlotOverlapInterval(dateStr, time, ev.startAt, ev.endAt, 50)
+        );
 
         if (isPast) {
           slots.push({ time, available: false, reason: 'past' });
         } else if (bookedSlotsMap.has(slotKey)) {
           slots.push({ time, available: false, reason: 'booked' });
-        } else if (blockedSlotsSet.has(slotKey)) {
+        } else if (blockedSlotsSet.has(slotKey) || hasPersonalConflict) {
           slots.push({ time, available: false, reason: 'blocked' });
         } else {
           slots.push({ time, available: true });
@@ -178,7 +255,11 @@ export async function getPatientBookingAvailability(tenantId: string): Promise<D
       date: dateStr,
       dayOfWeek,
       dayName: DAY_NAMES_SHORT[dayOfWeek],
-      formattedDate: `${current.getDate().toString().padStart(2, '0')}/${(current.getMonth() + 1).toString().padStart(2, '0')}`,
+      formattedDate: `${current.getDate().toString().padStart(2, '0')}/${(
+        current.getMonth() + 1
+      )
+        .toString()
+        .padStart(2, '0')}`,
       isHoliday,
       holidayReason,
       slots,
@@ -192,39 +273,48 @@ export async function getPatientBookingAvailability(tenantId: string): Promise<D
 }
 
 /**
- * Retorna os dados completos da semana para o painel admin (com agendamentos, livres e bloqueados).
+ * Retorna os dados completos da semana para o painel do terapeuta (/agenda),
+ * exibindo sessões, horários livres, bloqueios manuais e Eventos Pessoais (inclusive fora do horário padrão).
  */
 export async function getAdminWeeklySchedule(tenantId: string, weekStartDateStr: string) {
+  await ensurePersonalEventSchema();
   const weeklyRules = await getTenantWeeklyRules(tenantId);
 
-  // Início da semana determinístico no fuso horário de São Paulo (UTC-3)
   const weekStart = new Date(`${weekStartDateStr}T00:00:00-03:00`);
   const weekEnd = new Date(weekStart.getTime() + 7 * 24 * 60 * 60 * 1000);
 
   const { dateStr: startStr } = formatAppointmentDateTime(weekStart);
   const { dateStr: endStr } = formatAppointmentDateTime(new Date(weekEnd.getTime() - 1000));
 
-  // Buscar bloqueios de datas
-  const blockedDates = await prisma.blockedDate.findMany({
-    where: { tenantId, date: { gte: startStr, lte: endStr } },
-  });
-  const blockedDatesMap = new Map(blockedDates.map((b) => [b.date, b.reason || 'Dia Bloqueado']));
+  const [blockedDates, blockedSlots, appointments, personalEvents] = await Promise.all([
+    prisma.blockedDate.findMany({
+      where: { tenantId, date: { gte: startStr, lte: endStr } },
+    }),
+    prisma.blockedSlot.findMany({
+      where: { tenantId, date: { gte: startStr, lte: endStr } },
+    }),
+    prisma.appointment.findMany({
+      where: {
+        tenantId,
+        scheduledAt: { gte: weekStart, lt: weekEnd },
+        status: { notIn: ['cancelled'] },
+      },
+      include: { patient: true },
+    }),
+    prisma.personalEvent.findMany({
+      where: {
+        tenantId,
+        endAt: { gt: weekStart },
+        startAt: { lt: weekEnd },
+      },
+      orderBy: { startAt: 'asc' },
+    }),
+  ]);
 
-  // Buscar bloqueios de horários avulsos
-  const blockedSlots = await prisma.blockedSlot.findMany({
-    where: { tenantId, date: { gte: startStr, lte: endStr } },
-  });
+  const blockedDatesMap = new Map(
+    blockedDates.map((b) => [b.date, b.reason || 'Dia Bloqueado'])
+  );
   const blockedSlotsMap = new Map(blockedSlots.map((s) => [`${s.date}_${s.time}`, s]));
-
-  // Buscar agendamentos dentro da semana
-  const appointments = await prisma.appointment.findMany({
-    where: {
-      tenantId,
-      scheduledAt: { gte: weekStart, lt: weekEnd },
-      status: { notIn: ['cancelled'] },
-    },
-    include: { patient: true },
-  });
 
   const bookedSlotsMap = new Map<string, any>();
   for (const app of appointments) {
@@ -232,7 +322,6 @@ export async function getAdminWeeklySchedule(tenantId: string, weekStartDateStr:
     bookedSlotsMap.set(`${dateStr}_${timeStr}`, app);
   }
 
-  // Descobrir todos os horários únicos usados na semana
   const allHoursSet = new Set<string>();
   for (let day = 0; day <= 6; day++) {
     const rule = weeklyRules[day];
@@ -240,12 +329,10 @@ export async function getAdminWeeklySchedule(tenantId: string, weekStartDateStr:
       rule.hours.forEach((h) => allHoursSet.add(h));
     }
   }
-  const allHours = Array.from(allHoursSet).sort();
 
   const days: DaySchedule[] = [];
 
   for (let i = 0; i < 7; i++) {
-    // Meio-dia para neutralizar qualquer desvio de borda de fuso
     const dayDate = new Date(weekStart.getTime() + i * 24 * 60 * 60 * 1000 + 12 * 60 * 60 * 1000);
     const { dateStr, displayDate } = formatAppointmentDateTime(dayDate);
     const dayOfWeek = dayDate.getDay();
@@ -253,39 +340,86 @@ export async function getAdminWeeklySchedule(tenantId: string, weekStartDateStr:
     const isHoliday = blockedDatesMap.has(dateStr);
     const holidayReason = blockedDatesMap.get(dateStr) || null;
 
+    // Monta conjunto de horários do dia: horários do expediente + horários ocupados por Eventos Pessoais nesse dia
+    const dayTimeSet = new Set<string>(dayRule.enabled ? dayRule.hours : []);
+
+    for (const ev of personalEvents) {
+      let cursor = new Date(ev.startAt.getTime());
+      let safety = 0;
+      while (cursor < ev.endAt && safety < 24) {
+        const parts = formatAppointmentDateTime(cursor);
+        if (parts.dateStr === dateStr) {
+          dayTimeSet.add(parts.timeStr);
+          allHoursSet.add(parts.timeStr);
+        }
+        cursor = new Date(cursor.getTime() + 60 * 60 * 1000);
+        safety++;
+      }
+    }
+
+    // Também garante que sessões manuais marcadas fora do expediente padrão apareçam na grade
+    for (const app of appointments) {
+      const parts = formatAppointmentDateTime(app.scheduledAt);
+      if (parts.dateStr === dateStr) {
+        dayTimeSet.add(parts.timeStr);
+        allHoursSet.add(parts.timeStr);
+      }
+    }
+
+    const sortedDayHours = Array.from(dayTimeSet).sort();
     const slots: TimeSlot[] = [];
 
-    // Se o dia estiver habilitado nas regras semanais
-    if (dayRule.enabled) {
-      for (const time of dayRule.hours) {
-        const slotKey = `${dateStr}_${time}`;
-        const app = bookedSlotsMap.get(slotKey);
-        const isBlocked = blockedSlotsMap.has(slotKey) || isHoliday;
+    for (const time of sortedDayHours) {
+      const slotKey = `${dateStr}_${time}`;
+      const app = bookedSlotsMap.get(slotKey);
+      const matchedEvent = personalEvents.find((ev) =>
+        doesSlotOverlapInterval(dateStr, time, ev.startAt, ev.endAt, 50)
+      );
+      const blockedSlotItem = blockedSlotsMap.get(slotKey);
+      const isBlocked = Boolean(blockedSlotItem) || isHoliday;
 
-        if (app) {
-          slots.push({
-            time,
-            available: false,
-            reason: 'booked',
-            appointment: {
-              id: app.id,
-              patientName: app.patient.name,
-              modality: app.modality,
-              status: app.status,
-            },
-          });
-        } else if (isBlocked) {
-          slots.push({
-            time,
-            available: false,
-            reason: isHoliday ? 'holiday' : 'blocked',
-          });
-        } else {
-          slots.push({
-            time,
-            available: true,
-          });
-        }
+      if (app) {
+        slots.push({
+          time,
+          available: false,
+          reason: 'booked',
+          appointment: {
+            id: app.id,
+            patientName: app.patient.name,
+            modality: app.modality,
+            status: app.status,
+          },
+        });
+      } else if (matchedEvent) {
+        const startParts = formatAppointmentDateTime(matchedEvent.startAt);
+        const endParts = formatAppointmentDateTime(matchedEvent.endAt);
+        slots.push({
+          time,
+          available: false,
+          reason: 'personal_event',
+          personalEvent: {
+            id: matchedEvent.id,
+            title: matchedEvent.title,
+            description: matchedEvent.description,
+            dateStr: startParts.dateStr,
+            startTime: startParts.timeStr,
+            endTime: endParts.timeStr,
+            durationMinutes: matchedEvent.durationMinutes,
+            notifyWhatsapp: matchedEvent.notifyWhatsapp,
+          },
+        });
+      } else if (isBlocked) {
+        slots.push({
+          time,
+          available: false,
+          reason: isHoliday ? 'holiday' : 'blocked',
+          blockReason: blockedSlotItem?.reason || null,
+        });
+      } else {
+        slots.push({
+          time,
+          available: true,
+        });
       }
     }
 
@@ -297,15 +431,135 @@ export async function getAdminWeeklySchedule(tenantId: string, weekStartDateStr:
       isHoliday,
       holidayReason,
       slots,
-      totalAvailable: slots.filter((s) => s.available).length,
+      totalAvailable: slots.filter((s) => s.available && dayRule.hours.includes(s.time)).length,
     });
   }
 
   return {
     weekStartStr: startStr,
     weekEndStr: endStr,
-    allHours,
+    allHours: Array.from(allHoursSet).sort(),
     days,
     weeklyRules,
   };
+}
+
+/**
+ * Envia lembretes automáticos (24 horas antes e 2 horas antes) para o próprio WhatsApp do terapeuta
+ * sobre seus Eventos Pessoais agendados.
+ */
+export async function processPersonalEventReminders(onlyTenantId?: string): Promise<{
+  sentCount: number;
+  details: any[];
+}> {
+  await ensurePersonalEventSchema();
+  const now = new Date();
+  const start24h = new Date(now.getTime() + 12 * 60 * 60 * 1000);
+  const end24h = new Date(now.getTime() + 28 * 60 * 60 * 1000);
+  const end2h = new Date(now.getTime() + 2.5 * 60 * 60 * 1000);
+
+  const tenants = await prisma.tenant.findMany({
+    where: {
+      isActive: true,
+      ...(onlyTenantId ? { id: onlyTenantId } : {}),
+    },
+  });
+
+  let sentCount = 0;
+  const details: any[] = [];
+
+  for (const tenant of tenants) {
+    const therapistPhone = (tenant.whatsapp || '').trim();
+    if (!therapistPhone) continue;
+
+    const instanceName =
+      tenant.whatsappInstanceName ||
+      `bem_${tenant.slug.toLowerCase().replace(/[^a-z0-9_]/g, '')}`;
+
+    const firstName = tenant.name.split(' ')[0];
+
+    // 1. LEMBRETE 24 HORAS ANTES DO EVENTO PESSOAL
+    const events24h = await prisma.personalEvent.findMany({
+      where: {
+        tenantId: tenant.id,
+        notifyWhatsapp: true,
+        reminder24hSent: false,
+        startAt: { gte: start24h, lte: end24h },
+      },
+    });
+
+    for (const ev of events24h) {
+      const startParts = formatAppointmentDateTime(ev.startAt);
+      const endParts = formatAppointmentDateTime(ev.endAt);
+      const msg = [
+        `📌 *Lembrete Pessoal na sua Agenda (Amanhã)*`,
+        `Olá, ${firstName}! Passando para lembrar do compromisso reservado na sua agenda:`,
+        ``,
+        `🗓️ *${ev.title}*`,
+        `📅 Data: *${startParts.displayDate}*`,
+        `⏰ Horário: *${startParts.timeStr} às ${endParts.timeStr}* (${formatDurationLabel(
+          ev.durationMinutes
+        )})`,
+        ev.description ? `📝 Detalhes: ${ev.description}` : '',
+        ``,
+        `🔒 *Os horários deste período já estão bloqueados para pacientes.*`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const res = await sendWhatsAppMessage(instanceName, therapistPhone, msg);
+      if (res.success) {
+        await prisma.personalEvent.update({
+          where: { id: ev.id },
+          data: { reminder24hSent: true },
+        });
+        sentCount++;
+        details.push({
+          event: ev.title,
+          type: 'pessoal_24h',
+          time: `${startParts.displayDate} ${startParts.timeStr}`,
+          status: 'sent',
+        });
+      }
+    }
+
+    // 2. LEMBRETE 2 HORAS ANTES DO EVENTO PESSOAL
+    const events2h = await prisma.personalEvent.findMany({
+      where: {
+        tenantId: tenant.id,
+        notifyWhatsapp: true,
+        reminder2hSent: false,
+        startAt: { gte: now, lte: end2h },
+      },
+    });
+
+    for (const ev of events2h) {
+      const startParts = formatAppointmentDateTime(ev.startAt);
+      const endParts = formatAppointmentDateTime(ev.endAt);
+      const msg = [
+        `⏰ *Seu Compromisso Pessoal Começa em Breve!*`,
+        `Olá, ${firstName}! Seu evento *${ev.title}* começa hoje às *${startParts.timeStr}* (reservado até ${endParts.timeStr}).`,
+        ev.description ? `📝 ${ev.description}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const res = await sendWhatsAppMessage(instanceName, therapistPhone, msg);
+      if (res.success) {
+        await prisma.personalEvent.update({
+          where: { id: ev.id },
+          data: { reminder2hSent: true },
+        });
+        sentCount++;
+        details.push({
+          event: ev.title,
+          type: 'pessoal_2h',
+          time: `Hoje ${startParts.timeStr}`,
+          status: 'sent',
+        });
+      }
+    }
+  }
+
+  return { sentCount, details };
 }

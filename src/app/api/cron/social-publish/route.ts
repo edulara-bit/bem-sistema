@@ -4,6 +4,7 @@ import { publishSocialPostNow, syncSocialMetricsForTenant } from '@/lib/social/m
 import { syncSocialInteractionsForTenant } from '@/lib/social/interactions';
 import { syncMetaAdCampaignsForTenant } from '@/lib/social/meta-ads';
 import { processDueLeadReactivations } from '@/lib/leads/reactivation';
+import { processPersonalEventReminders } from '@/lib/schedule-utils';
 
 /**
  * Cron multi-tenant de Publicação Agendada e Sincronização de Métricas (Instagram & Facebook).
@@ -73,7 +74,10 @@ export async function GET(request: Request) {
       await syncMetaAdCampaignsForTenant(acc.tenantId);
     }
 
-    const leadQueue = await processDueLeadReactivations();
+    const [leadQueue, personalReminders] = await Promise.all([
+      processDueLeadReactivations(),
+      processPersonalEventReminders(),
+    ]);
 
     return NextResponse.json({
       ok: true,
@@ -83,6 +87,7 @@ export async function GET(request: Request) {
       newInteractions,
       alertsSent,
       leadReactivationsSent: leadQueue.sentCount,
+      personalEventRemindersSent: personalReminders.sentCount,
     });
   } catch (err: any) {
     return NextResponse.json(

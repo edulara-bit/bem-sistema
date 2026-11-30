@@ -73,6 +73,7 @@ model Tenant {
   socialPosts        SocialPost[]
   socialInteractions SocialInteraction[]
   socialAdCampaigns  SocialAdCampaign[]
+  personalEvents     PersonalEvent[]
 }
 
 model User {
@@ -639,6 +640,25 @@ model SocialAdCampaign {
 
   @@index([tenantId, status])
   @@index([tenantId, externalCampaignId])
+}
+
+model PersonalEvent {
+  id              String   @id @default(cuid())
+  tenantId        String
+  title           String   // Ex: "Curso de Formação", "Consulta Médica", "Compromisso Pessoal"
+  description     String?  // Local, link ou observações
+  startAt         DateTime
+  endAt           DateTime
+  durationMinutes Int      @default(60)
+  notifyWhatsapp  Boolean  @default(true)
+  reminder24hSent Boolean  @default(false)
+  reminder2hSent  Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, startAt, endAt])
 }
 
 

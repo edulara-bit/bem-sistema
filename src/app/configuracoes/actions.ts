@@ -248,6 +248,11 @@ export async function triggerManualRemindersAction() {
     }
   }
 
+  const { processPersonalEventReminders } = await import('@/lib/schedule-utils');
+  const personalRes = await processPersonalEventReminders(tenant.id);
+  totalSent += personalRes.sentCount;
+  results.push(...personalRes.details);
+
   revalidatePath('/agenda');
   revalidatePath('/configuracoes');
 
