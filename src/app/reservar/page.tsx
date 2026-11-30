@@ -3,6 +3,8 @@ import { prisma } from '@/lib/prisma';
 import { getPatientBookingAvailability } from '@/lib/schedule-utils';
 import { ReservarView } from './[patientId]/ReservarView';
 
+export const dynamic = 'force-dynamic';
+
 export const metadata = {
   title: 'Reservar Horário — BEM',
   description: 'Selecione seu horário de atendimento nos próximos 30 dias.',
@@ -49,6 +51,8 @@ export default async function ReservarQueryPage({
       patient={{
         id: patient.id,
         name: patient.name,
+        modalityPreference: patient.modalityPreference || 'online',
+        sessionTypePreference: patient.sessionTypePreference || 'regular',
       }}
       therapist={{
         id: tenant.id,

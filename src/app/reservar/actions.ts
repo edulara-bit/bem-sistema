@@ -2,7 +2,7 @@
 
 import { prisma, getTenantDb } from '@/lib/prisma';
 import { revalidatePath } from 'next/cache';
-import { ensurePersonalEventSchema, formatAppointmentDateTime } from '@/lib/schedule-utils';
+import { ensurePersonalEventSchema, formatAppointmentDateTime, normalizeHourToken } from '@/lib/schedule-utils';
 
 export async function bookPatientSlotAction(payload: {
   patientId: string;
@@ -55,8 +55,16 @@ export async function bookPatientSlotAction(payload: {
       };
     }
 
+    const normalizedTime = normalizeHourToken(time) || time;
+
     // 3. Validação se o horário já passou hoje
-    const scheduledAt = new Date(`${date}T${time}:00-03:00`);
+    const scheduledAt = new Date(`${date}T${normalizedTime}:00-03:00`);
+    if (Number.isNaN(scheduledAt.getTime())) {
+      return {
+        success: false,
+        error: 'Formato de horário inválido. Atualize a página e tente novamente.',
+      };
+    }
 
     if (scheduledAt <= now) {
       return {
@@ -75,7 +83,7 @@ export async function bookPatientSlotAction(payload: {
 
     // 5. Validação de bloqueio avulso de horário
     const isSlotBlocked = await prisma.blockedSlot.findFirst({
-      where: { tenantId: tenant.id, date, time },
+      where: { tenantId: tenant.id, date, time: normalizedTime },
     });
     if (isSlotBlocked) {
       return {
@@ -186,6 +194,7 @@ export async function bookPatientSlotAction(payload: {
     revalidatePath('/agenda');
     revalidatePath('/cockpit');
     revalidatePath('/financeiro');
+    revalidatePath('/reservar', 'layout');
 
     return {
       success: true,

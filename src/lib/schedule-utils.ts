@@ -133,6 +133,29 @@ export function doesSlotOverlapInterval(
   return slotStart < endAt && slotEnd > startAt;
 }
 
+export function normalizeHourToken(raw: string): string | null {
+  const clean = String(raw || '').trim();
+  if (!clean) return null;
+  const colonMatch = clean.match(/^(\d{1,2}):(\d{2})$/);
+  if (colonMatch) {
+    const hh = Number(colonMatch[1]);
+    const mm = Number(colonMatch[2]);
+    if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+      return `${hh.toString().padStart(2, '0')}:${mm.toString().padStart(2, '0')}`;
+    }
+    return null;
+  }
+  const hMatch = clean.match(/^(\d{1,2})h(\d{2})?$/i);
+  if (hMatch) {
+    const hh = Number(hMatch[1]);
+    const mm = Number(hMatch[2] || '0');
+    if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+      return `${hh.toString().padStart(2, '0')}:${mm.toString().padStart(2, '0')}`;
+    }
+  }
+  return null;
+}
+
 /**
  * Obtém os horários configurados para os dias da semana de um terapeuta.
  */
@@ -150,8 +173,8 @@ export async function getTenantWeeklyRules(tenantId: string) {
         hours: rule.hours
           ? rule.hours
               .split(',')
-              .map((h) => h.trim())
-              .filter(Boolean)
+              .map((h) => normalizeHourToken(h))
+              .filter((h): h is string => Boolean(h))
           : [],
       };
     } else {
@@ -168,19 +191,19 @@ export async function getTenantWeeklyRules(tenantId: string) {
 
 /**
  * Retorna os dias e horários para agendamento online do paciente (Exatamente 30 dias / 1 mês).
- * Bloqueia automaticamente todos os horários ocupados por Eventos Pessoais do terapeuta.
+ * Ancorado 100% em America/Sao_Paulo e bloqueando eventos pessoais, sessões e feriados.
  */
 export async function getPatientBookingAvailability(tenantId: string): Promise<DaySchedule[]> {
   await ensurePersonalEventSchema();
   const weeklyRules = await getTenantWeeklyRules(tenantId);
 
   const now = new Date();
-  const startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const endDate = new Date(startDate);
-  endDate.setDate(endDate.getDate() + 30);
-
-  const startStr = startDate.toISOString().split('T')[0];
-  const endStr = endDate.toISOString().split('T')[0];
+  const { dateStr: startStr } = formatAppointmentDateTime(now);
+  const rangeStart = new Date(`${startStr}T00:00:00-03:00`);
+  const baseNoon = new Date(`${startStr}T12:00:00-03:00`);
+  const lastDayNoon = new Date(baseNoon.getTime() + 30 * 24 * 60 * 60 * 1000);
+  const { dateStr: endStr } = formatAppointmentDateTime(lastDayNoon);
+  const rangeEnd = new Date(rangeStart.getTime() + 32 * 24 * 60 * 60 * 1000);
 
   const [blockedDates, blockedSlots, appointments, personalEvents] = await Promise.all([
     prisma.blockedDate.findMany({
@@ -192,7 +215,7 @@ export async function getPatientBookingAvailability(tenantId: string): Promise<D
     prisma.appointment.findMany({
       where: {
         tenantId,
-        scheduledAt: { gte: startDate, lte: new Date(endDate.getTime() + 86400000) },
+        scheduledAt: { gte: rangeStart, lt: rangeEnd },
         status: { notIn: ['cancelled'] },
       },
       include: { patient: true },
@@ -200,8 +223,8 @@ export async function getPatientBookingAvailability(tenantId: string): Promise<D
     prisma.personalEvent.findMany({
       where: {
         tenantId,
-        endAt: { gt: startDate },
-        startAt: { lt: new Date(endDate.getTime() + 86400000) },
+        endAt: { gt: rangeStart },
+        startAt: { lt: rangeEnd },
       },
     }),
   ]);
@@ -218,11 +241,11 @@ export async function getPatientBookingAvailability(tenantId: string): Promise<D
   }
 
   const days: DaySchedule[] = [];
-  const current = new Date(startDate);
 
-  while (current <= endDate) {
-    const dateStr = current.toISOString().split('T')[0];
-    const dayOfWeek = current.getDay();
+  for (let i = 0; i <= 30; i++) {
+    const dayNoon = new Date(baseNoon.getTime() + i * 24 * 60 * 60 * 1000);
+    const { dateStr, displayDate } = formatAppointmentDateTime(dayNoon);
+    const dayOfWeek = dayNoon.getUTCDay();
     const dayRule = weeklyRules[dayOfWeek] || { enabled: false, hours: [] };
     const isHoliday = blockedDatesMap.has(dateStr);
     const holidayReason = blockedDatesMap.get(dateStr) || null;
@@ -233,6 +256,8 @@ export async function getPatientBookingAvailability(tenantId: string): Promise<D
       for (const time of dayRule.hours) {
         const slotKey = `${dateStr}_${time}`;
         const slotStart = new Date(`${dateStr}T${time}:00-03:00`);
+        if (Number.isNaN(slotStart.getTime())) continue;
+
         const isPast = slotStart <= now;
 
         const hasPersonalConflict = personalEvents.some((ev) =>
@@ -255,18 +280,12 @@ export async function getPatientBookingAvailability(tenantId: string): Promise<D
       date: dateStr,
       dayOfWeek,
       dayName: DAY_NAMES_SHORT[dayOfWeek],
-      formattedDate: `${current.getDate().toString().padStart(2, '0')}/${(
-        current.getMonth() + 1
-      )
-        .toString()
-        .padStart(2, '0')}`,
+      formattedDate: displayDate.slice(0, 5),
       isHoliday,
       holidayReason,
       slots,
       totalAvailable: slots.filter((s) => s.available).length,
     });
-
-    current.setDate(current.getDate() + 1);
   }
 
   return days;

@@ -3,6 +3,8 @@ import { prisma } from '@/lib/prisma';
 import { getPatientBookingAvailability } from '@/lib/schedule-utils';
 import { ReservarView } from './ReservarView';
 
+export const dynamic = 'force-dynamic';
+
 export const metadata = {
   title: 'Reservar Horário — BEM',
   description: 'Selecione seu horário de atendimento nos próximos 30 dias com comodidade e confirmação instantânea.',
