@@ -72,6 +72,7 @@ model Tenant {
   socialAccount      SocialAccount?
   socialPosts        SocialPost[]
   socialInteractions SocialInteraction[]
+  socialAdCampaigns  SocialAdCampaign[]
 }
 
 model User {
@@ -597,6 +598,42 @@ model SocialInteraction {
 
   @@unique([tenantId, externalId])
   @@index([tenantId, status, category])
+}
+
+model SocialAdCampaign {
+  id                     String    @id @default(cuid())
+  tenantId               String
+  postId                 String?
+  externalCampaignId     String?
+  externalAdSetId        String?
+  externalAdId           String?
+  name                   String
+  objective              String    @default("WHATSAPP_TRAFFIC") // 'WHATSAPP_TRAFFIC' | 'INSTAGRAM_PROFILE' | 'POST_ENGAGEMENT'
+  status                 String    @default("PAUSED") // 'ACTIVE' | 'PAUSED' | 'DRAFT' | 'ARCHIVED' | 'ERROR'
+  dailyBudget            Float     @default(20.0)
+  targetSummary          String?   // Ex: "Brasil • 25–58 anos • Interesses Saúde & Autoconhecimento"
+  adCopy                 String?
+  adHeadline             String?
+  whatsappDestinationUrl String?
+  spend                  Float     @default(0.0)
+  impressions            Int       @default(0)
+  reach                  Int       @default(0)
+  clicks                 Int       @default(0)
+  ctr                    Float     @default(0.0)
+  cpc                    Float     @default(0.0)
+  resultsCount           Int       @default(0)   // Conversas iniciadas / Leads / Cliques qualificados
+  costPerResult          Float     @default(0.0)
+  aiVerdict              String?   // 'scale' | 'keep' | 'optimize' | 'pause'
+  aiRecommendation       String?
+  lastError              String?
+  metricsSyncedAt        DateTime?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  tenant                 Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, status])
+  @@index([tenantId, externalCampaignId])
 }
 
 

@@ -549,6 +549,46 @@ export async function ensureAiTables(tenantId?: string) {
             `CREATE INDEX IF NOT EXISTS "SocialInteraction_tenantId_status_category_idx" ON "SocialInteraction"("tenantId", "status", "category")`
           );
 
+          await prisma.$executeRawUnsafe(`
+            CREATE TABLE IF NOT EXISTS "SocialAdCampaign" (
+              "id" TEXT NOT NULL PRIMARY KEY,
+              "tenantId" TEXT NOT NULL,
+              "postId" TEXT,
+              "externalCampaignId" TEXT,
+              "externalAdSetId" TEXT,
+              "externalAdId" TEXT,
+              "name" TEXT NOT NULL,
+              "objective" TEXT NOT NULL DEFAULT 'WHATSAPP_TRAFFIC',
+              "status" TEXT NOT NULL DEFAULT 'PAUSED',
+              "dailyBudget" REAL NOT NULL DEFAULT 20.0,
+              "targetSummary" TEXT,
+              "adCopy" TEXT,
+              "adHeadline" TEXT,
+              "whatsappDestinationUrl" TEXT,
+              "spend" REAL NOT NULL DEFAULT 0.0,
+              "impressions" INTEGER NOT NULL DEFAULT 0,
+              "reach" INTEGER NOT NULL DEFAULT 0,
+              "clicks" INTEGER NOT NULL DEFAULT 0,
+              "ctr" REAL NOT NULL DEFAULT 0.0,
+              "cpc" REAL NOT NULL DEFAULT 0.0,
+              "resultsCount" INTEGER NOT NULL DEFAULT 0,
+              "costPerResult" REAL NOT NULL DEFAULT 0.0,
+              "aiVerdict" TEXT,
+              "aiRecommendation" TEXT,
+              "lastError" TEXT,
+              "metricsSyncedAt" DATETIME,
+              "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              CONSTRAINT "SocialAdCampaign_tenantId_fkey" FOREIGN KEY ("tenantId") REFERENCES "Tenant" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+            )
+          `);
+          await prisma.$executeRawUnsafe(
+            `CREATE INDEX IF NOT EXISTS "SocialAdCampaign_tenantId_status_idx" ON "SocialAdCampaign"("tenantId", "status")`
+          );
+          await prisma.$executeRawUnsafe(
+            `CREATE INDEX IF NOT EXISTS "SocialAdCampaign_tenantId_externalCampaignId_idx" ON "SocialAdCampaign"("tenantId", "externalCampaignId")`
+          );
+
           // 1) Auto-seed e deduplicação automática de Emoções (remove registros duplicados preservando edições)
           const existingEmotions = await prisma.emotion.findMany({
             orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],

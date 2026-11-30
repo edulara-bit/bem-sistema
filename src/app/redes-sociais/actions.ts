@@ -25,6 +25,14 @@ import {
   replyToSocialInteraction,
   syncSocialInteractionsForTenant,
 } from '@/lib/social/interactions';
+import {
+  analyzeAdPortfolioWithAi,
+  createOrBoostMetaCampaign,
+  generateBemAdBlueprintWithAi,
+  syncMetaAdCampaignsForTenant,
+  toggleMetaCampaignStatus,
+  updateMetaCampaignDailyBudget,
+} from '@/lib/social/meta-ads';
 import { sendWhatsAppMessage } from '@/lib/whatsapp';
 
 async function requireSocialEnabledTenant() {
@@ -393,4 +401,97 @@ export async function simulateIncomingInteractionAction(payload: {
 
   revalidatePath('/redes-sociais');
   return { success: true, alertSent };
+}
+
+// ============================================================================
+// FASE 3: GESTOR & COPILOTO IA DE CAMPANHAS PAGAS (META ADS)
+// ============================================================================
+
+export async function syncMetaAdCampaignsAction() {
+  const tenant = await requireSocialEnabledTenant();
+  const res = await syncMetaAdCampaignsForTenant(tenant.id);
+  revalidatePath('/redes-sociais');
+  return res;
+}
+
+export async function generateAdBlueprintWithAiAction(payload: {
+  postId?: string;
+  customGoal?: string;
+  toneId?: string;
+}) {
+  const tenant = await requireSocialEnabledTenant();
+  return await generateBemAdBlueprintWithAi({
+    tenantId: tenant.id,
+    postId: payload.postId,
+    customGoal: payload.customGoal,
+    toneId: payload.toneId,
+  });
+}
+
+export async function createOrBoostCampaignAction(payload: {
+  postId?: string;
+  name: string;
+  dailyBudget: number;
+  ageMin: number;
+  ageMax: number;
+  targetSummary: string;
+  adHeadline: string;
+  adCopy: string;
+  publishToMeta: boolean;
+  startActive: boolean;
+}) {
+  const tenant = await requireSocialEnabledTenant();
+  const res = await createOrBoostMetaCampaign({
+    tenantId: tenant.id,
+    ...payload,
+  });
+  revalidatePath('/redes-sociais');
+  return res;
+}
+
+export async function toggleCampaignStatusAction(payload: {
+  campaignId: string;
+  nextStatus: 'ACTIVE' | 'PAUSED';
+}) {
+  const tenant = await requireSocialEnabledTenant();
+  const res = await toggleMetaCampaignStatus({
+    tenantId: tenant.id,
+    campaignId: payload.campaignId,
+    nextStatus: payload.nextStatus,
+  });
+  revalidatePath('/redes-sociais');
+  return res;
+}
+
+export async function updateCampaignDailyBudgetAction(payload: {
+  campaignId: string;
+  newDailyBudget: number;
+}) {
+  const tenant = await requireSocialEnabledTenant();
+  const res = await updateMetaCampaignDailyBudget({
+    tenantId: tenant.id,
+    campaignId: payload.campaignId,
+    newDailyBudget: payload.newDailyBudget,
+  });
+  revalidatePath('/redes-sociais');
+  return res;
+}
+
+export async function deleteAdCampaignAction(campaignId: string) {
+  const tenant = await requireSocialEnabledTenant();
+  await prisma.socialAdCampaign.deleteMany({
+    where: { id: campaignId, tenantId: tenant.id },
+  });
+  revalidatePath('/redes-sociais');
+  return { success: true };
+}
+
+export async function analyzeAdPortfolioWithAiAction(sendToWhatsApp?: boolean) {
+  const tenant = await requireSocialEnabledTenant();
+  const res = await analyzeAdPortfolioWithAi({
+    tenantId: tenant.id,
+    sendToWhatsApp,
+  });
+  revalidatePath('/redes-sociais');
+  return res;
 }

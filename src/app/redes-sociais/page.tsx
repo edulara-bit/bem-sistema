@@ -41,7 +41,17 @@ export default async function RedesSociaisPage() {
 
   await ensureAiTables(tenant.id);
 
-  const [socialAccount, posts, tonePresets, interactions] = await Promise.all([
+  const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+
+  const [
+    socialAccount,
+    posts,
+    tonePresets,
+    interactions,
+    adCampaigns,
+    socialLeads30d,
+    convertedLeads30d,
+  ] = await Promise.all([
     prisma.socialAccount.findUnique({
       where: { tenantId: tenant.id },
     }),
@@ -58,6 +68,26 @@ export default async function RedesSociaisPage() {
       where: { tenantId: tenant.id },
       orderBy: [{ interactionAt: 'desc' }, { createdAt: 'desc' }],
       take: 80,
+    }),
+    prisma.socialAdCampaign.findMany({
+      where: { tenantId: tenant.id },
+      orderBy: [{ status: 'asc' }, { spend: 'desc' }, { createdAt: 'desc' }],
+      take: 50,
+    }),
+    prisma.lead.count({
+      where: {
+        tenantId: tenant.id,
+        source: { in: ['instagram', 'facebook'] },
+        createdAt: { gte: thirtyDaysAgo },
+      },
+    }),
+    prisma.lead.count({
+      where: {
+        tenantId: tenant.id,
+        source: { in: ['instagram', 'facebook'] },
+        stage: { in: ['scheduled', 'converted'] },
+        createdAt: { gte: thirtyDaysAgo },
+      },
     }),
   ]);
 
@@ -152,6 +182,44 @@ export default async function RedesSociaisPage() {
           hour: '2-digit',
           minute: '2-digit',
         }),
+      }))}
+      adsFunnelSummary={{
+        socialLeads30d,
+        convertedLeads30d,
+        consultationPrice: tenant.consultationPrice || 220,
+      }}
+      adCampaigns={adCampaigns.map((c) => ({
+        id: c.id,
+        postId: c.postId || null,
+        externalCampaignId: c.externalCampaignId || null,
+        name: c.name,
+        objective: c.objective,
+        status: c.status as 'ACTIVE' | 'PAUSED' | 'DRAFT' | 'ARCHIVED' | 'ERROR',
+        dailyBudget: c.dailyBudget,
+        targetSummary: c.targetSummary || '',
+        adHeadline: c.adHeadline || '',
+        adCopy: c.adCopy || '',
+        whatsappDestinationUrl: c.whatsappDestinationUrl || '',
+        spend: c.spend,
+        impressions: c.impressions,
+        reach: c.reach,
+        clicks: c.clicks,
+        ctr: c.ctr,
+        cpc: c.cpc,
+        resultsCount: c.resultsCount,
+        costPerResult: c.costPerResult,
+        aiVerdict: (c.aiVerdict as 'scale' | 'keep' | 'optimize' | 'pause' | null) || 'keep',
+        aiRecommendation: c.aiRecommendation || '',
+        lastError: c.lastError || null,
+        syncedDisplay: c.metricsSyncedAt
+          ? c.metricsSyncedAt.toLocaleString('pt-BR', {
+              timeZone: 'America/Sao_Paulo',
+              day: '2-digit',
+              month: '2-digit',
+              hour: '2-digit',
+              minute: '2-digit',
+            })
+          : null,
       }))}
       posts={posts.map((p) => {
         const schedParts = p.scheduledFor ? formatAppointmentDateTime(p.scheduledFor) : null;

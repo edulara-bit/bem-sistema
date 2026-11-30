@@ -40,6 +40,7 @@ import {
   Sliders,
   RotateCcw,
   Undo2,
+  Megaphone,
 } from 'lucide-react';
 import {
   discoverMetaAccountsAction,
@@ -62,6 +63,11 @@ import {
   type InteractionSettingsProps,
   type SocialInteractionItem,
 } from './SocialInboxTab';
+import {
+  SocialAdsTab,
+  type AdsFunnelSummaryProps,
+  type SocialAdCampaignItem,
+} from './SocialAdsTab';
 
 export interface SlideItem {
   slideNumber: number;
@@ -136,6 +142,8 @@ interface RedesSociaisViewProps {
   defaultScheduleTime: string;
   interactionSettings: InteractionSettingsProps;
   interactions: SocialInteractionItem[];
+  adsFunnelSummary: AdsFunnelSummaryProps;
+  adCampaigns: SocialAdCampaignItem[];
   posts: SocialPostItem[];
 }
 
@@ -402,14 +410,19 @@ export function RedesSociaisView({
   defaultScheduleTime,
   interactionSettings,
   interactions,
+  adsFunnelSummary,
+  adCampaigns,
   posts,
 }: RedesSociaisViewProps) {
   const router = useRouter();
   const imgCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
 
   const [activeTab, setActiveTab] = useState<
-    'studio' | 'calendar' | 'inbox' | 'metrics' | 'connect'
+    'studio' | 'calendar' | 'inbox' | 'metrics' | 'ads' | 'connect'
   >('studio');
+  const [preselectedBoostPostId, setPreselectedBoostPostId] = useState<string | null>(
+    null
+  );
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error' | 'info';
     text: string;
@@ -1623,7 +1636,7 @@ export function RedesSociaisView({
           <div className="flex items-center gap-2.5 flex-wrap">
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[#EBF3ED] text-[#1F4D36]">
               <Share2 className="w-3.5 h-3.5" />
-              Módulo Multi-Consultório • Fases 1 & 2
+              Ecossistema Completo • Conteúdo, Interações & Ads
             </span>
             {account.status === 'connected' ? (
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -1698,6 +1711,18 @@ export function RedesSociaisView({
           >
             <BarChart3 className="w-3.5 h-3.5" />
             Monitorar Posts
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('ads')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition ${
+              activeTab === 'ads'
+                ? 'bg-[#1F4D36] text-white shadow-sm'
+                : 'text-[#525A54] hover:bg-white'
+            }`}
+          >
+            <Megaphone className="w-3.5 h-3.5" />
+            Campanhas & Ads ({adCampaigns.filter((c) => c.status === 'ACTIVE').length})
           </button>
           <button
             type="button"
@@ -2899,16 +2924,29 @@ export function RedesSociaisView({
                             <h4 className="text-sm font-bold text-[#222924] truncate">
                               {post.title}
                             </h4>
-                            {post.igPermalink && (
-                              <a
-                                href={post.igPermalink}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1F4D36] hover:underline"
+                            <div className="flex flex-wrap items-center gap-3">
+                              {post.igPermalink && (
+                                <a
+                                  href={post.igPermalink}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1F4D36] hover:underline"
+                                >
+                                  Abrir no Instagram <ExternalLink className="w-3 h-3" />
+                                </a>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPreselectedBoostPostId(post.id);
+                                  setActiveTab('ads');
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1F4D36] text-white text-[11px] font-bold hover:bg-[#173B29]"
                               >
-                                Abrir publicação no Instagram <ExternalLink className="w-3 h-3" />
-                              </a>
-                            )}
+                                <Megaphone className="w-3 h-3" />
+                                Impulsionar para WhatsApp
+                              </button>
+                            </div>
                           </div>
                         </div>
 
@@ -2953,6 +2991,24 @@ export function RedesSociaisView({
           tonePresets={tonePresets}
           settings={interactionSettings}
           interactions={interactions}
+          onGoToConnect={() => setActiveTab('connect')}
+        />
+      )}
+
+      {/* =====================================================================
+          ABA CAMPANHAS PAGAS & COPILOTO META ADS (FASE 3)
+      ===================================================================== */}
+      {activeTab === 'ads' && (
+        <SocialAdsTab
+          tenantName={tenant.name}
+          adAccountId={account.adAccountId}
+          isConnected={account.status === 'connected'}
+          tonePresets={tonePresets}
+          publishedPosts={publishedPosts}
+          campaigns={adCampaigns}
+          funnelSummary={adsFunnelSummary}
+          preselectedBoostPostId={preselectedBoostPostId}
+          onClearPreselectedPost={() => setPreselectedBoostPostId(null)}
           onGoToConnect={() => setActiveTab('connect')}
         />
       )}
