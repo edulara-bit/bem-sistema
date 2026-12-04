@@ -1,14 +1,11 @@
 import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
-import { publishSocialPostNow, syncSocialMetricsForTenant } from '@/lib/social/meta-graph';
-import { syncSocialInteractionsForTenant } from '@/lib/social/interactions';
-import { syncMetaAdCampaignsForTenant } from '@/lib/social/meta-ads';
+import { processScheduledSocialPosts } from '@/lib/social/scheduler';
 import { processDueLeadReactivations } from '@/lib/leads/reactivation';
 import { processPersonalEventReminders } from '@/lib/schedule-utils';
 
 /**
  * Cron multi-tenant de Publicação Agendada e Sincronização de Métricas (Instagram & Facebook).
- * Chamado via Crontab: GET /api/cron/social-publish?token=bem_cron_token_secret_hostinger
+ * Chamado via Crontab ou pelo agendador interno: GET /api/cron/social-publish?token=bem_cron_token_secret_hostinger
  */
 export async function GET(request: Request) {
   try {
@@ -23,69 +20,15 @@ export async function GET(request: Request) {
       }
     }
 
-    const now = new Date();
-    const duePosts = await prisma.socialPost.findMany({
-      where: {
-        status: 'scheduled',
-        scheduledFor: { lte: now },
-        tenant: { isActive: true, socialModuleEnabled: true },
-      },
-      orderBy: { scheduledFor: 'asc' },
-      take: 15,
-    });
-
-    const publishResults: any[] = [];
-    const touchedTenants = new Set<string>();
-
-    for (const post of duePosts) {
-      touchedTenants.add(post.tenantId);
-      const res = await publishSocialPostNow(post.tenantId, post.id);
-      publishResults.push({
-        postId: post.id,
-        title: post.title,
-        success: res.success,
-        igPermalink: res.igPermalink || null,
-        error: res.error || null,
-      });
-    }
-
-    // Sincroniza métricas das contas conectadas ativas
-    const connectedAccounts = await prisma.socialAccount.findMany({
-      where: {
-        status: 'connected',
-        tenant: { isActive: true, socialModuleEnabled: true },
-      },
-      select: { tenantId: true },
-      take: 20,
-    });
-
-    let metricsSynced = 0;
-    let newInteractions = 0;
-    let alertsSent = 0;
-
-    for (const acc of connectedAccounts) {
-      const m = await syncSocialMetricsForTenant(acc.tenantId);
-      metricsSynced += m.updatedCount;
-
-      const inter = await syncSocialInteractionsForTenant(acc.tenantId);
-      newInteractions += inter.newCount;
-      alertsSent += inter.alertsSentCount;
-
-      await syncMetaAdCampaignsForTenant(acc.tenantId);
-    }
-
-    const [leadQueue, personalReminders] = await Promise.all([
+    const [socialSummary, leadQueue, personalReminders] = await Promise.all([
+      processScheduledSocialPosts({ syncEngagement: true }),
       processDueLeadReactivations(),
       processPersonalEventReminders(),
     ]);
 
     return NextResponse.json({
       ok: true,
-      publishedCount: publishResults.filter((r) => r.success).length,
-      publishResults,
-      metricsSynced,
-      newInteractions,
-      alertsSent,
+      ...socialSummary,
       leadReactivationsSent: leadQueue.sentCount,
       personalEventRemindersSent: personalReminders.sentCount,
     });
