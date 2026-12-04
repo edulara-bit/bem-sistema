@@ -46,6 +46,7 @@ export interface SocialLayoutAssetMeta {
 
 export interface SocialLayoutConfigMeta {
   imageUsageMode?: 'agent_layout' | 'ready_post';
+  publishToInstagramStories?: boolean;
   headerMode: 'name' | 'logo' | 'both' | 'none';
   footerShowLogo: boolean;
   showFooter?: boolean;
@@ -74,6 +75,7 @@ export interface SocialLayoutConfigMeta {
 
 export const DEFAULT_SOCIAL_LAYOUT_CONFIG: SocialLayoutConfigMeta = {
   imageUsageMode: 'agent_layout',
+  publishToInstagramStories: true,
   headerMode: 'name',
   footerShowLogo: false,
   showFooter: true,
@@ -307,6 +309,13 @@ export async function publishSocialPostNow(
 
   const wantIg = post.channels === 'ig_fb' || post.channels === 'ig_only';
   const wantFb = post.channels === 'ig_fb' || post.channels === 'fb_only';
+  let parsedLayoutConfig: Partial<SocialLayoutConfigMeta> | null = null;
+  try {
+    parsedLayoutConfig = post.layoutConfigJson ? JSON.parse(post.layoutConfigJson) : null;
+  } catch {
+    parsedLayoutConfig = null;
+  }
+  const wantIgStories = wantIg && parsedLayoutConfig?.publishToInstagramStories !== false;
 
   await prisma.socialPost.update({
     where: { id: post.id },
@@ -410,6 +419,50 @@ export async function publishSocialPostNow(
           if (permData?.permalink) igPermalink = String(permData.permalink);
         } catch {
           // ignore
+        }
+
+        // Publica automaticamente o 1º slide nos Stories do Instagram
+        if (wantIgStories && mediaUrls[0]) {
+          try {
+            const storyCreateRes = await fetch(`${GRAPH_API_BASE}/${account.igUserId}/media`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                media_type: 'STORIES',
+                image_url: mediaUrls[0],
+                access_token: accessToken,
+              }),
+            });
+            const storyCreateData = await storyCreateRes.json();
+            if (!storyCreateRes.ok || !storyCreateData?.id) {
+              throw new Error(
+                storyCreateData?.error?.message || 'Erro ao criar mídia de Story no Instagram.'
+              );
+            }
+
+            const storyCreationId = String(storyCreateData.id);
+            await waitForIgContainerReady(storyCreationId, accessToken);
+
+            const storyPubRes = await fetch(
+              `${GRAPH_API_BASE}/${account.igUserId}/media_publish`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  creation_id: storyCreationId,
+                  access_token: accessToken,
+                }),
+              }
+            );
+            const storyPubData = await storyPubRes.json();
+            if (!storyPubRes.ok || !storyPubData?.id) {
+              throw new Error(
+                storyPubData?.error?.message || 'Falha ao publicar Story no Instagram.'
+              );
+            }
+          } catch (storyErr: any) {
+            errors.push(`Instagram Stories: ${storyErr?.message || 'falha inesperada'}`);
+          }
         }
       } catch (err: any) {
         errors.push(`Instagram: ${err?.message || 'falha inesperada'}`);

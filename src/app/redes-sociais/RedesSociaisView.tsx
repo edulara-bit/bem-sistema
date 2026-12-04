@@ -203,6 +203,7 @@ function createDefaultLayoutConfig(
 ): StudioLayoutConfig {
   return {
     imageUsageMode: 'agent_layout',
+    publishToInstagramStories: true,
     headerMode,
     footerShowLogo: false,
     showFooter: true,
@@ -2714,6 +2715,30 @@ export function RedesSociaisView({
                     />
                   </div>
                 </div>
+
+                {channels !== 'fb_only' && (
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl border border-[#E6E1D6] bg-[#FBF9F5] cursor-pointer hover:border-[#1F4D36]/40 transition">
+                    <input
+                      type="checkbox"
+                      checked={layoutConfig.publishToInstagramStories !== false}
+                      onChange={(e) =>
+                        setLayoutConfig((prev) => ({
+                          ...prev,
+                          publishToInstagramStories: e.target.checked,
+                        }))
+                      }
+                      className="mt-0.5 w-4 h-4 rounded text-[#1F4D36] focus:ring-[#1F4D36]"
+                    />
+                    <div className="text-xs">
+                      <span className="font-bold text-[#222924] block">
+                        Publicar também o 1º slide nos Stories do Instagram
+                      </span>
+                      <span className="text-[11px] text-[#6B726B]">
+                        Envia automaticamente a primeira imagem para os Stories logo após publicar no Feed (vale para publicação imediata e programada).
+                      </span>
+                    </div>
+                  </label>
+                )}
 
                 {format === 'reels_script' && (
                   <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex items-start gap-2">
