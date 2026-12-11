@@ -70,6 +70,87 @@ export async function createAppointmentAction(formData: FormData) {
   return { success: true, appointmentId: app.id, patientId };
 }
 
+export async function updateAppointmentAction(payload: {
+  id: string;
+  price: number;
+  modality: string;
+  date: string;
+  time: string;
+  notes?: string;
+}) {
+  const tenant = await getCurrentTenant();
+  if (!tenant) throw new Error('Tenant não encontrado.');
+
+  const parsedPrice = Number(payload.price);
+  if (Number.isNaN(parsedPrice) || parsedPrice < 0) {
+    throw new Error('Informe um valor válido para a sessão.');
+  }
+
+  const scheduledAt = new Date(`${payload.date}T${payload.time}:00-03:00`);
+  if (Number.isNaN(scheduledAt.getTime())) {
+    throw new Error('Data ou horário inválido.');
+  }
+
+  const { prisma: prismaClient } = await import('@/lib/prisma');
+  const existing = await prismaClient.appointment.findFirst({
+    where: { id: payload.id, tenantId: tenant.id },
+  });
+  if (!existing) {
+    throw new Error('Sessão não encontrada.');
+  }
+
+  const isRetroactive = scheduledAt.getTime() < Date.now();
+  const dateTimeChanged = existing.scheduledAt.getTime() !== scheduledAt.getTime();
+  const nextModality = payload.modality === 'in_person' ? 'in_person' : 'online';
+  const nextMeetingUrl =
+    nextModality === 'online'
+      ? existing.meetingUrl || tenant.meetingUrlDefault || 'https://meet.google.com/bem-terapia'
+      : null;
+
+  await prismaClient.appointment.update({
+    where: { id: existing.id },
+    data: {
+      price: parsedPrice,
+      modality: nextModality,
+      scheduledAt,
+      notes: payload.notes !== undefined ? payload.notes.trim() || null : existing.notes,
+      meetingUrl: nextMeetingUrl,
+      ...(dateTimeChanged
+        ? {
+            reminderSent: isRetroactive,
+            reminder2hSent: isRetroactive,
+          }
+        : {}),
+    },
+  });
+
+  // Sincroniza valor e vencimento no módulo Financeiro e Prontuário
+  await Promise.all([
+    prismaClient.financialTransaction.updateMany({
+      where: {
+        tenantId: tenant.id,
+        appointmentId: existing.id,
+        status: { not: 'cancelled' },
+      },
+      data: {
+        amount: parsedPrice,
+        dueDate: scheduledAt,
+      },
+    }),
+    prismaClient.clinicalRecord.updateMany({
+      where: { tenantId: tenant.id, appointmentId: existing.id },
+      data: { sessionDate: scheduledAt },
+    }),
+  ]);
+
+  revalidatePath('/agenda');
+  revalidatePath('/financeiro');
+  revalidatePath('/pacientes');
+  revalidatePath('/cockpit');
+  revalidatePath('/');
+  return { success: true };
+}
+
 export async function rescheduleAppointmentAction(id: string, newDate: string, newTime: string) {
   const tenant = await getCurrentTenant();
   if (!tenant) throw new Error('Tenant não encontrado.');

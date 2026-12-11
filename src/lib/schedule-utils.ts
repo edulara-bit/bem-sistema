@@ -22,6 +22,8 @@ export interface TimeSlot {
     patientName: string;
     modality: string;
     status: string;
+    price?: number;
+    notes?: string | null;
   };
   personalEvent?: PersonalEventSlotInfo;
 }
@@ -407,6 +409,8 @@ export async function getAdminWeeklySchedule(tenantId: string, weekStartDateStr:
             patientName: app.patient.name,
             modality: app.modality,
             status: app.status,
+            price: app.price,
+            notes: app.notes || null,
           },
         });
       } else if (matchedEvent) {

@@ -36,6 +36,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { 
   createAppointmentAction, 
+  updateAppointmentAction,
   updateAppointmentStatusAction,
   rescheduleAppointmentAction,
   cancelAppointmentAction,
@@ -151,7 +152,16 @@ export function AgendaView({
   const [selectedPatientForShare, setSelectedPatientForShare] = useState<string>(patients[0]?.id || '');
   const [copiedLink, setCopiedLink] = useState(false);
 
-  // Modais de Remarcar e Cancelar
+  // Modais de Edição, Remarcar e Cancelar
+  const [editAppointmentData, setEditAppointmentData] = useState<{
+    id: string;
+    patientName: string;
+    date: string;
+    time: string;
+    price: string;
+    modality: 'online' | 'in_person';
+    notes: string;
+  } | null>(null);
   const [rescheduleData, setRescheduleData] = useState<{
     id: string;
     patientName: string;
@@ -329,6 +339,50 @@ export function AgendaView({
       router.refresh();
     } catch (err: any) {
       alert('Erro ao desbloquear data: ' + err.message);
+    }
+  };
+
+  const handleSaveEditedAppointment = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!editAppointmentData) return;
+    setIsProcessingAction(true);
+    try {
+      const parsedPrice = parseFloat(editAppointmentData.price.replace(',', '.'));
+      if (Number.isNaN(parsedPrice) || parsedPrice < 0) {
+        alert('Informe um valor válido para a sessão.');
+        return;
+      }
+      await updateAppointmentAction({
+        id: editAppointmentData.id,
+        price: parsedPrice,
+        modality: editAppointmentData.modality,
+        date: editAppointmentData.date,
+        time: editAppointmentData.time,
+        notes: editAppointmentData.notes,
+      });
+
+      const nextScheduledAt = new Date(
+        `${editAppointmentData.date}T${editAppointmentData.time}:00-03:00`
+      );
+      setAppointmentsList((prev) =>
+        prev.map((a) =>
+          a.id === editAppointmentData.id
+            ? {
+                ...a,
+                price: parsedPrice,
+                modality: editAppointmentData.modality,
+                scheduledAt: nextScheduledAt,
+                notes: editAppointmentData.notes.trim() || null,
+              }
+            : a
+        )
+      );
+      setEditAppointmentData(null);
+      router.refresh();
+    } catch (err: any) {
+      alert('Erro ao salvar alterações da sessão: ' + (err?.message || 'Erro desconhecido'));
+    } finally {
+      setIsProcessingAction(false);
     }
   };
 
@@ -666,10 +720,32 @@ export function AgendaView({
 
                         // CASO 1: Horário Agendado com Paciente
                         if (slot.reason === 'booked' && slot.appointment) {
+                          const openEditFromSlot = () => {
+                            const matchedFull = appointmentsList.find(
+                              (a) => a.id === slot.appointment.id
+                            );
+                            const currentPrice =
+                              matchedFull?.price ?? slot.appointment.price ?? 220;
+                            setEditAppointmentData({
+                              id: slot.appointment.id,
+                              patientName: slot.appointment.patientName,
+                              date: day.date,
+                              time: slot.time,
+                              price: String(currentPrice),
+                              modality:
+                                slot.appointment.modality === 'in_person'
+                                  ? 'in_person'
+                                  : 'online',
+                              notes: matchedFull?.notes || slot.appointment.notes || '',
+                            });
+                          };
+
                           return (
                             <div
                               key={slot.time}
-                              className="p-2.5 rounded-xl bg-[#1F4D36] text-white text-xs shadow-xs space-y-1.5"
+                              onClick={openEditFromSlot}
+                              title="Clique para editar valor, horário ou cancelar"
+                              className="p-2.5 rounded-xl bg-[#1F4D36] hover:bg-[#183C2A] text-white text-xs shadow-xs space-y-1.5 cursor-pointer transition-colors"
                             >
                               <div className="flex items-center justify-between font-bold">
                                 <span>{slot.time}</span>
@@ -680,34 +756,36 @@ export function AgendaView({
                               <div className="font-semibold truncate text-[11px]">
                                 {slot.appointment.patientName}
                               </div>
+                              {typeof slot.appointment.price === 'number' && (
+                                <div className="text-[10px] text-emerald-100/90 font-medium">
+                                  R$ {slot.appointment.price.toFixed(2).replace('.', ',')}
+                                </div>
+                              )}
                               <div className="flex items-center justify-between pt-1 border-t border-white/20 text-[10px]">
                                 <button
                                   type="button"
-                                  onClick={() =>
+                                  onClick={(e) => {
+                                    e.stopPropagation();
                                     setRescheduleData({
                                       id: slot.appointment.id,
                                       patientName: slot.appointment.patientName,
                                       date: day.date,
                                       time: slot.time,
-                                    })
-                                  }
+                                    });
+                                  }}
                                   className="underline hover:text-emerald-200"
                                 >
                                   Remarcar
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    setCancelData({
-                                      id: slot.appointment.id,
-                                      patientName: slot.appointment.patientName,
-                                      date: day.date,
-                                      time: slot.time,
-                                    })
-                                  }
-                                  className="text-red-200 hover:text-red-100 hover:underline"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openEditFromSlot();
+                                  }}
+                                  className="text-emerald-100 hover:text-white underline font-semibold"
                                 >
-                                  Cancelar
+                                  Editar
                                 </button>
                               </div>
                             </div>
@@ -1114,17 +1192,20 @@ export function AgendaView({
                           <button
                             type="button"
                             onClick={() =>
-                              setCancelData({
+                              setEditAppointmentData({
                                 id: app.id,
                                 patientName: app.patient.name,
                                 date: rawDateStr,
                                 time: timeFormatted,
+                                price: String(app.price ?? 220),
+                                modality: app.modality === 'in_person' ? 'in_person' : 'online',
+                                notes: app.notes || '',
                               })
                             }
-                            className="px-2.5 py-1.5 rounded-xl border border-amber-200 text-amber-700 hover:bg-amber-50 text-xs font-semibold flex items-center gap-1 transition-all"
+                            className="px-2.5 py-1.5 rounded-xl border border-[#1F4D36]/30 bg-[#EBF3ED]/50 text-[#1F4D36] hover:bg-[#EBF3ED] text-xs font-semibold flex items-center gap-1 transition-all"
                           >
-                            <Ban className="w-3.5 h-3.5" />
-                            Cancelar
+                            <Edit3 className="w-3.5 h-3.5" />
+                            Editar
                           </button>
 
                           <button
@@ -1601,6 +1682,166 @@ export function AgendaView({
                   <Sparkles className="w-3.5 h-3.5" />
                   {isSubmitting ? 'Abrindo...' : 'Salvar & Apontar Prontuário'}
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Editar Sessão (Valor, Horário, Modalidade e Cancelamento) */}
+      {editAppointmentData && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 backdrop-blur-xs">
+          <div className="bg-white w-full max-w-md rounded-2xl p-6 shadow-xl border border-[#E8E5DF] space-y-4 animate-fade-in">
+            <div className="flex items-center justify-between border-b border-[#E8E5DF] pb-3">
+              <h3 className="font-bold text-[#222924] text-base flex items-center gap-2">
+                <Edit3 className="w-5 h-5 text-[#1F4D36]" />
+                Editar Sessão
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditAppointmentData(null)}
+                className="text-gray-400 hover:text-gray-600"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditedAppointment} className="space-y-4 text-xs">
+              <div className="p-3 rounded-xl bg-[#FBF9F5] border border-[#E8E5DF]">
+                <span className="text-[#6B726B]">Paciente: </span>
+                <strong className="text-[#222924] text-sm font-bold block">
+                  {editAppointmentData.patientName}
+                </strong>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-[#222924] mb-1">
+                    Valor da Sessão (R$):
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    required
+                    value={editAppointmentData.price}
+                    onChange={(e) =>
+                      setEditAppointmentData((prev) =>
+                        prev ? { ...prev, price: e.target.value } : prev
+                      )
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-[#E8E5DF] bg-white text-[#222924] font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-[#222924] mb-1">Modalidade:</label>
+                  <select
+                    value={editAppointmentData.modality}
+                    onChange={(e) =>
+                      setEditAppointmentData((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              modality: e.target.value === 'in_person' ? 'in_person' : 'online',
+                            }
+                          : prev
+                      )
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-[#E8E5DF] bg-white text-[#222924]"
+                  >
+                    <option value="online">Online (Meet)</option>
+                    <option value="in_person">Presencial</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-[#222924] mb-1">Data:</label>
+                  <input
+                    type="date"
+                    required
+                    value={editAppointmentData.date}
+                    onChange={(e) =>
+                      setEditAppointmentData((prev) =>
+                        prev ? { ...prev, date: e.target.value } : prev
+                      )
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-[#E8E5DF] bg-white text-[#222924]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-[#222924] mb-1">Horário:</label>
+                  <input
+                    type="time"
+                    required
+                    value={editAppointmentData.time}
+                    onChange={(e) =>
+                      setEditAppointmentData((prev) =>
+                        prev ? { ...prev, time: e.target.value } : prev
+                      )
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-[#E8E5DF] bg-white text-[#222924]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-[#222924] mb-1">
+                  Observações (Opcional):
+                </label>
+                <textarea
+                  rows={2}
+                  value={editAppointmentData.notes}
+                  onChange={(e) =>
+                    setEditAppointmentData((prev) =>
+                      prev ? { ...prev, notes: e.target.value } : prev
+                    )
+                  }
+                  placeholder="Notas sobre o atendimento ou combinação de valor..."
+                  className="w-full px-3 py-2 rounded-xl border border-[#E8E5DF] bg-[#FBF9F5] text-[#222924]"
+                />
+              </div>
+
+              <p className="text-[11px] text-[#6B726B]">
+                Ao alterar o valor, a cobrança vinculada no módulo Financeiro é atualizada automaticamente.
+              </p>
+
+              <div className="pt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#E8E5DF]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const current = editAppointmentData;
+                    setEditAppointmentData(null);
+                    setCancelData({
+                      id: current.id,
+                      patientName: current.patientName,
+                      date: current.date,
+                      time: current.time,
+                    });
+                  }}
+                  className="px-3 py-2 rounded-xl border border-red-200 bg-red-50 text-red-700 font-semibold hover:bg-red-100 inline-flex items-center gap-1"
+                >
+                  <Ban className="w-3.5 h-3.5" />
+                  Cancelar Sessão
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditAppointmentData(null)}
+                    className="px-3.5 py-2 rounded-xl border border-[#E8E5DF] text-[#6B726B] font-semibold hover:bg-gray-50"
+                  >
+                    Voltar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isProcessingAction}
+                    className="px-4 py-2 rounded-xl bg-[#1F4D36] text-white font-semibold hover:bg-[#183C2A] disabled:opacity-50"
+                  >
+                    {isProcessingAction ? 'Salvando...' : 'Salvar Alterações'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>
