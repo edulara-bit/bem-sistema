@@ -23,6 +23,7 @@ export interface TimeSlot {
     modality: string;
     status: string;
     price?: number;
+    durationMin?: number;
     notes?: string | null;
   };
   personalEvent?: PersonalEventSlotInfo;
@@ -265,10 +266,16 @@ export async function getPatientBookingAvailability(tenantId: string): Promise<D
         const hasPersonalConflict = personalEvents.some((ev) =>
           doesSlotOverlapInterval(dateStr, time, ev.startAt, ev.endAt, 50)
         );
+        const hasAppointmentOverlap = appointments.some((app) => {
+          const appEnd = new Date(
+            new Date(app.scheduledAt).getTime() + (app.durationMin || 50) * 60 * 1000
+          );
+          return doesSlotOverlapInterval(dateStr, time, app.scheduledAt, appEnd, 50);
+        });
 
         if (isPast) {
           slots.push({ time, available: false, reason: 'past' });
-        } else if (bookedSlotsMap.has(slotKey)) {
+        } else if (bookedSlotsMap.has(slotKey) || hasAppointmentOverlap) {
           slots.push({ time, available: false, reason: 'booked' });
         } else if (blockedSlotsSet.has(slotKey) || hasPersonalConflict) {
           slots.push({ time, available: false, reason: 'blocked' });
@@ -396,6 +403,15 @@ export async function getAdminWeeklySchedule(tenantId: string, weekStartDateStr:
       const matchedEvent = personalEvents.find((ev) =>
         doesSlotOverlapInterval(dateStr, time, ev.startAt, ev.endAt, 50)
       );
+      const overlappingAppointment =
+        !app &&
+        appointments.find((existingApp) => {
+          const appEnd = new Date(
+            new Date(existingApp.scheduledAt).getTime() +
+              (existingApp.durationMin || 50) * 60 * 1000
+          );
+          return doesSlotOverlapInterval(dateStr, time, existingApp.scheduledAt, appEnd, 50);
+        });
       const blockedSlotItem = blockedSlotsMap.get(slotKey);
       const isBlocked = Boolean(blockedSlotItem) || isHoliday;
 
@@ -410,8 +426,16 @@ export async function getAdminWeeklySchedule(tenantId: string, weekStartDateStr:
             modality: app.modality,
             status: app.status,
             price: app.price,
+            durationMin: app.durationMin,
             notes: app.notes || null,
           },
+        });
+      } else if (overlappingAppointment) {
+        slots.push({
+          time,
+          available: false,
+          reason: 'blocked',
+          blockReason: `Em atendimento (${overlappingAppointment.patient.name} • ${overlappingAppointment.durationMin || 50} min)`,
         });
       } else if (matchedEvent) {
         const startParts = formatAppointmentDateTime(matchedEvent.startAt);

@@ -48,6 +48,8 @@ export default async function ConfiguracoesPage() {
         whatsapp: tenant.whatsapp,
         instagram: tenant.instagram,
         consultationPrice: tenant.consultationPrice,
+        onlineDurationMin: (tenant as any).onlineDurationMin ?? 50,
+        inPersonDurationMin: (tenant as any).inPersonDurationMin ?? 90,
         pixKey: tenant.pixKey,
         pixType: tenant.pixType,
         pixName: tenant.pixName,

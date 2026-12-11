@@ -13,6 +13,10 @@ export async function createAppointmentAction(formData: FormData) {
   const dateStr = formData.get('date') as string;
   const timeStr = formData.get('time') as string;
   const modality = (formData.get('modality') as string) || 'online';
+  const defaultDuration =
+    modality === 'in_person'
+      ? tenant.inPersonDurationMin || 90
+      : tenant.onlineDurationMin || 50;
   const price = parseFloat((formData.get('price') as string) || tenant.consultationPrice.toString());
   const notes = (formData.get('notes') as string) || '';
 
@@ -42,7 +46,7 @@ export async function createAppointmentAction(formData: FormData) {
   const app = await db.appointments.create({
     patientId,
     scheduledAt,
-    durationMin: 50,
+    durationMin: defaultDuration,
     status: isRetroactive ? 'completed' : 'scheduled',
     modality,
     price,
@@ -73,6 +77,7 @@ export async function createAppointmentAction(formData: FormData) {
 export async function updateAppointmentAction(payload: {
   id: string;
   price: number;
+  durationMin?: number;
   modality: string;
   date: string;
   time: string;
@@ -102,6 +107,14 @@ export async function updateAppointmentAction(payload: {
   const isRetroactive = scheduledAt.getTime() < Date.now();
   const dateTimeChanged = existing.scheduledAt.getTime() !== scheduledAt.getTime();
   const nextModality = payload.modality === 'in_person' ? 'in_person' : 'online';
+  const fallbackDuration =
+    nextModality === 'in_person'
+      ? tenant.inPersonDurationMin || 90
+      : tenant.onlineDurationMin || 50;
+  const parsedDuration =
+    payload.durationMin !== undefined && !Number.isNaN(Number(payload.durationMin))
+      ? Math.max(15, Math.min(360, Math.round(Number(payload.durationMin))))
+      : existing.durationMin || fallbackDuration;
   const nextMeetingUrl =
     nextModality === 'online'
       ? existing.meetingUrl || tenant.meetingUrlDefault || 'https://meet.google.com/bem-terapia'
@@ -111,6 +124,7 @@ export async function updateAppointmentAction(payload: {
     where: { id: existing.id },
     data: {
       price: parsedPrice,
+      durationMin: parsedDuration,
       modality: nextModality,
       scheduledAt,
       notes: payload.notes !== undefined ? payload.notes.trim() || null : existing.notes,

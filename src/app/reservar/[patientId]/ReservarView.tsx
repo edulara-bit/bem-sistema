@@ -35,6 +35,8 @@ interface ReservarViewProps {
     headline?: string | null;
     whatsapp?: string | null;
     consultationPrice: number;
+    onlineDurationMin?: number;
+    inPersonDurationMin?: number;
     address?: string | null;
   };
   availableDays: DaySchedule[];
@@ -152,7 +154,12 @@ export function ReservarView({ patient, therapist, availableDays }: ReservarView
   const getGoogleCalendarUrl = (booking: any) => {
     if (!booking) return '';
     const start = new Date(booking.scheduledAt);
-    const end = new Date(start.getTime() + 50 * 60000);
+    const durMin =
+      booking.durationMin ||
+      (booking.modality === 'in_person'
+        ? therapist.inPersonDurationMin || 90
+        : therapist.onlineDurationMin || 50);
+    const end = new Date(start.getTime() + durMin * 60000);
     const startIso = start.toISOString().replace(/-|:|\.\d\d\d/g, '');
     const endIso = end.toISOString().replace(/-|:|\.\d\d\d/g, '');
     const title = encodeURIComponent(`Sessão B.E.M. com ${booking.therapistName}`);
@@ -563,7 +570,9 @@ export function ReservarView({ patient, therapist, availableDays }: ReservarView
                 </span>
               </div>
               <span className="text-[10px] text-gray-500 bg-white px-2 py-1 rounded-lg border border-[#E8E5DF] shrink-0">
-                {modality === 'in_person' ? '60 min' : '50 min'}
+                {modality === 'in_person'
+                  ? `${therapist.inPersonDurationMin || 90} min`
+                  : `${therapist.onlineDurationMin || 50} min`}
               </span>
             </div>
 

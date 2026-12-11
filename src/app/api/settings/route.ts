@@ -39,6 +39,20 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    if (body.onlineDurationMin !== undefined && body.onlineDurationMin !== null && body.onlineDurationMin !== '') {
+      const parsedOnlineDur = parseInt(String(body.onlineDurationMin), 10);
+      if (!Number.isNaN(parsedOnlineDur) && parsedOnlineDur >= 15 && parsedOnlineDur <= 360) {
+        updateData.onlineDurationMin = parsedOnlineDur;
+      }
+    }
+
+    if (body.inPersonDurationMin !== undefined && body.inPersonDurationMin !== null && body.inPersonDurationMin !== '') {
+      const parsedInPersonDur = parseInt(String(body.inPersonDurationMin), 10);
+      if (!Number.isNaN(parsedInPersonDur) && parsedInPersonDur >= 15 && parsedInPersonDur <= 360) {
+        updateData.inPersonDurationMin = parsedInPersonDur;
+      }
+    }
+
     if (typeof body.pixKey === 'string') updateData.pixKey = body.pixKey;
     if (typeof body.pixType === 'string') updateData.pixType = body.pixType;
     if (typeof body.pixName === 'string') updateData.pixName = body.pixName;

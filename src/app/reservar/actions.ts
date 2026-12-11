@@ -19,6 +19,7 @@ export async function bookPatientSlotAction(payload: {
   therapistName?: string;
   therapistPhone?: string | null;
   modality?: string;
+  durationMin?: number;
   price?: number;
   meetingUrl?: string;
   address?: string | null;
@@ -92,9 +93,15 @@ export async function bookPatientSlotAction(payload: {
       };
     }
 
+    const finalModality = patient.modalityPreference || modality || 'online';
+    const defaultDurationMin =
+      finalModality === 'in_person'
+        ? tenant.inPersonDurationMin || 90
+        : tenant.onlineDurationMin || 50;
+
     // 5.5 Validação de conflito com Evento Pessoal do terapeuta
     await ensurePersonalEventSchema();
-    const slotEnd = new Date(scheduledAt.getTime() + 50 * 60 * 1000);
+    const slotEnd = new Date(scheduledAt.getTime() + defaultDurationMin * 60 * 1000);
     const conflictingPersonal = await prisma.personalEvent.findFirst({
       where: {
         tenantId: tenant.id,
@@ -130,7 +137,6 @@ export async function bookPatientSlotAction(payload: {
     // Calcula o valor conforme o tipo de sessão do paciente
     let price = tenant.consultationPrice || 220.0;
     const sessionType = patient.sessionTypePreference || 'regular';
-    const finalModality = patient.modalityPreference || modality || 'online';
 
     if (sessionType === 'experimental') {
       price = 0.0;
@@ -151,7 +157,7 @@ export async function bookPatientSlotAction(payload: {
     const app = await db.appointments.create({
       patientId: patient.id,
       scheduledAt,
-      durationMin: finalModality === 'in_person' ? 60 : 50,
+      durationMin: defaultDurationMin,
       status: 'scheduled',
       modality: finalModality,
       sessionType,
@@ -204,6 +210,7 @@ export async function bookPatientSlotAction(payload: {
       therapistName: tenant.name,
       therapistPhone: tenant.whatsapp,
       modality: finalModality,
+      durationMin: defaultDurationMin,
       price,
       meetingUrl,
       address: tenant.address,

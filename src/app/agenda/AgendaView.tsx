@@ -109,6 +109,8 @@ interface AgendaViewProps {
     slug: string;
     whatsapp?: string | null;
     consultationPrice: number;
+    onlineDurationMin?: number;
+    inPersonDurationMin?: number;
   };
 }
 
@@ -159,6 +161,7 @@ export function AgendaView({
     date: string;
     time: string;
     price: string;
+    durationMin: string;
     modality: 'online' | 'in_person';
     notes: string;
   } | null>(null);
@@ -352,9 +355,11 @@ export function AgendaView({
         alert('Informe um valor válido para a sessão.');
         return;
       }
+      const parsedDuration = parseInt(editAppointmentData.durationMin || '50', 10);
       await updateAppointmentAction({
         id: editAppointmentData.id,
         price: parsedPrice,
+        durationMin: Number.isNaN(parsedDuration) ? undefined : parsedDuration,
         modality: editAppointmentData.modality,
         date: editAppointmentData.date,
         time: editAppointmentData.time,
@@ -370,6 +375,7 @@ export function AgendaView({
             ? {
                 ...a,
                 price: parsedPrice,
+                durationMin: Number.isNaN(parsedDuration) ? a.durationMin : parsedDuration,
                 modality: editAppointmentData.modality,
                 scheduledAt: nextScheduledAt,
                 notes: editAppointmentData.notes.trim() || null,
@@ -726,12 +732,19 @@ export function AgendaView({
                             );
                             const currentPrice =
                               matchedFull?.price ?? slot.appointment.price ?? 220;
+                            const currentDuration =
+                              matchedFull?.durationMin ??
+                              slot.appointment.durationMin ??
+                              (slot.appointment.modality === 'in_person'
+                                ? tenant.inPersonDurationMin || 90
+                                : tenant.onlineDurationMin || 50);
                             setEditAppointmentData({
                               id: slot.appointment.id,
                               patientName: slot.appointment.patientName,
                               date: day.date,
                               time: slot.time,
                               price: String(currentPrice),
+                              durationMin: String(currentDuration),
                               modality:
                                 slot.appointment.modality === 'in_person'
                                   ? 'in_person'
@@ -750,7 +763,12 @@ export function AgendaView({
                               <div className="flex items-center justify-between font-bold">
                                 <span>{slot.time}</span>
                                 <span className="text-[9px] bg-white/20 px-1.5 py-0.2 rounded font-medium">
-                                  {slot.appointment.modality === 'online' ? 'Online' : 'Presencial'}
+                                  {slot.appointment.modality === 'online' ? 'Online' : 'Presencial'} •{' '}
+                                  {slot.appointment.durationMin ||
+                                    (slot.appointment.modality === 'in_person'
+                                      ? tenant.inPersonDurationMin || 90
+                                      : tenant.onlineDurationMin || 50)}
+                                  m
                                 </span>
                               </div>
                               <div className="font-semibold truncate text-[11px]">
@@ -1198,6 +1216,12 @@ export function AgendaView({
                                 date: rawDateStr,
                                 time: timeFormatted,
                                 price: String(app.price ?? 220),
+                                durationMin: String(
+                                  app.durationMin ??
+                                    (app.modality === 'in_person'
+                                      ? tenant.inPersonDurationMin || 90
+                                      : tenant.onlineDurationMin || 50)
+                                ),
                                 modality: app.modality === 'in_person' ? 'in_person' : 'online',
                                 notes: app.notes || '',
                               })
@@ -1714,10 +1738,10 @@ export function AgendaView({
                 </strong>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="block font-semibold text-[#222924] mb-1">
-                    Valor da Sessão (R$):
+                    Valor (R$):
                   </label>
                   <input
                     type="number"
@@ -1734,19 +1758,44 @@ export function AgendaView({
                   />
                 </div>
                 <div>
+                  <label className="block font-semibold text-[#222924] mb-1">
+                    Duração (min):
+                  </label>
+                  <input
+                    type="number"
+                    min={15}
+                    max={360}
+                    step={5}
+                    required
+                    value={editAppointmentData.durationMin}
+                    onChange={(e) =>
+                      setEditAppointmentData((prev) =>
+                        prev ? { ...prev, durationMin: e.target.value } : prev
+                      )
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-[#E8E5DF] bg-white text-[#222924] font-semibold"
+                  />
+                </div>
+                <div>
                   <label className="block font-semibold text-[#222924] mb-1">Modalidade:</label>
                   <select
                     value={editAppointmentData.modality}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const nextMod = e.target.value === 'in_person' ? 'in_person' : 'online';
+                      const suggestedDur =
+                        nextMod === 'in_person'
+                          ? tenant.inPersonDurationMin || 90
+                          : tenant.onlineDurationMin || 50;
                       setEditAppointmentData((prev) =>
                         prev
                           ? {
                               ...prev,
-                              modality: e.target.value === 'in_person' ? 'in_person' : 'online',
+                              modality: nextMod,
+                              durationMin: String(suggestedDur),
                             }
                           : prev
-                      )
-                    }
+                      );
+                    }}
                     className="w-full px-3 py-2 rounded-xl border border-[#E8E5DF] bg-white text-[#222924]"
                   >
                     <option value="online">Online (Meet)</option>

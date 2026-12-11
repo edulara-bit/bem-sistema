@@ -85,6 +85,8 @@ export default async function AgendaPage({
         slug: tenant.slug,
         whatsapp: tenant.whatsapp,
         consultationPrice: tenant.consultationPrice,
+        onlineDurationMin: tenant.onlineDurationMin,
+        inPersonDurationMin: tenant.inPersonDurationMin,
       }}
     />
   );

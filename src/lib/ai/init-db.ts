@@ -589,6 +589,21 @@ export async function ensureAiTables(tenantId?: string) {
             `CREATE INDEX IF NOT EXISTS "SocialAdCampaign_tenantId_externalCampaignId_idx" ON "SocialAdCampaign"("tenantId", "externalCampaignId")`
           );
 
+          // Migrações silenciosas para duração padrão de sessões Online e Presencial (Tenant)
+          const tenantCols = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
+            `PRAGMA table_info("Tenant")`
+          );
+          if (!tenantCols.some((c) => c.name === 'onlineDurationMin')) {
+            await prisma.$executeRawUnsafe(
+              `ALTER TABLE "Tenant" ADD COLUMN "onlineDurationMin" INTEGER NOT NULL DEFAULT 50`
+            );
+          }
+          if (!tenantCols.some((c) => c.name === 'inPersonDurationMin')) {
+            await prisma.$executeRawUnsafe(
+              `ALTER TABLE "Tenant" ADD COLUMN "inPersonDurationMin" INTEGER NOT NULL DEFAULT 90`
+            );
+          }
+
           // Migrações silenciosas para Retomada Inteligente de Leads (Captação & Funil)
           const leadCols = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
             `PRAGMA table_info("Lead")`

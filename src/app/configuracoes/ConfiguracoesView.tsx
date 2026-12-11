@@ -52,6 +52,8 @@ interface TenantData {
   whatsapp?: string | null;
   instagram?: string | null;
   consultationPrice: number;
+  onlineDurationMin?: number;
+  inPersonDurationMin?: number;
   pixKey?: string | null;
   pixType?: string | null;
   pixName?: string | null;
@@ -119,6 +121,8 @@ export function ConfiguracoesView({
     headline: tenant.headline || '',
     bio: tenant.bio || '',
     consultationPrice: String(tenant.consultationPrice ?? 220),
+    onlineDurationMin: String(tenant.onlineDurationMin ?? 50),
+    inPersonDurationMin: String(tenant.inPersonDurationMin ?? 90),
     pixType: tenant.pixType || 'email',
     pixKey: tenant.pixKey || '',
     pixName: tenant.pixName || '',
@@ -145,6 +149,8 @@ export function ConfiguracoesView({
       headline: tenant.headline || '',
       bio: tenant.bio || '',
       consultationPrice: String(tenant.consultationPrice ?? 220),
+      onlineDurationMin: String(tenant.onlineDurationMin ?? 50),
+      inPersonDurationMin: String(tenant.inPersonDurationMin ?? 90),
       pixType: tenant.pixType || 'email',
       pixKey: tenant.pixKey || '',
       pixName: tenant.pixName || '',
@@ -304,6 +310,8 @@ export function ConfiguracoesView({
         tenantSlug: tenant.slug,
         ...form,
         consultationPrice: parseFloat(form.consultationPrice || '220'),
+        onlineDurationMin: parseInt(form.onlineDurationMin || '50', 10),
+        inPersonDurationMin: parseInt(form.inPersonDurationMin || '90', 10),
         whatsappAutoReminder: reminder24h,
         whatsappSend2hReminder: reminder2h,
         logoChanged,
@@ -622,6 +630,40 @@ export function ConfiguracoesView({
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#E8E5DF] bg-[#FBF9F5] text-[#222924] focus:outline-none focus:ring-2 focus:ring-[#1F4D36]/30 text-sm"
                 />
                 <p className="text-[10px] text-[#6B726B] mt-1">Sessões avulsas de manutenção</p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#222924] mb-1">
+                  Duração Padrão Online (min)
+                </label>
+                <input
+                  type="number"
+                  min={15}
+                  max={360}
+                  step={5}
+                  name="onlineDurationMin"
+                  value={form.onlineDurationMin}
+                  onChange={(e) => setForm({ ...form, onlineDurationMin: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E8E5DF] bg-[#FBF9F5] text-[#222924] focus:outline-none focus:ring-2 focus:ring-[#1F4D36]/30 text-sm"
+                />
+                <p className="text-[10px] text-[#6B726B] mt-1">Ex: 50 minutos para atendimentos online</p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#222924] mb-1">
+                  Duração Padrão Presencial (min)
+                </label>
+                <input
+                  type="number"
+                  min={15}
+                  max={360}
+                  step={5}
+                  name="inPersonDurationMin"
+                  value={form.inPersonDurationMin}
+                  onChange={(e) => setForm({ ...form, inPersonDurationMin: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E8E5DF] bg-[#FBF9F5] text-[#222924] focus:outline-none focus:ring-2 focus:ring-[#1F4D36]/30 text-sm"
+                />
+                <p className="text-[10px] text-[#6B726B] mt-1">Ex: 90 minutos (bloqueia horários seguintes na agenda)</p>
               </div>
 
               <div>

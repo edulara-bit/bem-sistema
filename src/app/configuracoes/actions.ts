@@ -72,6 +72,18 @@ export async function updateTenantSettingsAction(formData: FormData) {
     const parsed = parseFloat(String(formData.get('consultationPrice') || tenant.consultationPrice));
     if (!Number.isNaN(parsed)) updateData.consultationPrice = parsed;
   }
+  if (formData.has('onlineDurationMin')) {
+    const parsedOnline = parseInt(String(formData.get('onlineDurationMin') || '50'), 10);
+    if (!Number.isNaN(parsedOnline) && parsedOnline >= 15 && parsedOnline <= 360) {
+      updateData.onlineDurationMin = parsedOnline;
+    }
+  }
+  if (formData.has('inPersonDurationMin')) {
+    const parsedInPerson = parseInt(String(formData.get('inPersonDurationMin') || '90'), 10);
+    if (!Number.isNaN(parsedInPerson) && parsedInPerson >= 15 && parsedInPerson <= 360) {
+      updateData.inPersonDurationMin = parsedInPerson;
+    }
+  }
   if (formData.has('pixKey')) updateData.pixKey = String(formData.get('pixKey') || '');
   if (formData.has('pixType')) updateData.pixType = String(formData.get('pixType') || 'email');
   if (formData.has('pixName')) updateData.pixName = String(formData.get('pixName') || '');

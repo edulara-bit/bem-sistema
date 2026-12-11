@@ -59,6 +59,8 @@ export default async function ReservarPatientPage({
         headline: tenant.headline,
         whatsapp: tenant.whatsapp,
         consultationPrice: tenant.consultationPrice,
+        onlineDurationMin: tenant.onlineDurationMin,
+        inPersonDurationMin: tenant.inPersonDurationMin,
         address: tenant.address,
       }}
       availableDays={availableDays}

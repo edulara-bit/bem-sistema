@@ -20,8 +20,10 @@ model Tenant {
   bio               String?  // Descrição do terapeuta para a página pública
   whatsapp          String?  // WhatsApp para contato direto
   instagram         String?  // @doinstagram
-  consultationPrice Float    @default(220.0)
-  monthlyIncomeGoal Float    @default(10000.0)
+  consultationPrice   Float    @default(220.0)
+  onlineDurationMin   Int      @default(50) // Duração padrão da sessão online (minutos)
+  inPersonDurationMin Int      @default(90) // Duração padrão da sessão presencial (minutos)
+  monthlyIncomeGoal   Float    @default(10000.0)
   weeklyMaxHours    Int      @default(20)
   pixKey            String?  // Chave Pix própria do terapeuta
   pixType           String?  @default("email") // cpf, cnpj, email, phone, random
