@@ -62,6 +62,7 @@ export interface ApontamentoSituacao {
 interface HistoricalRecord {
   id: string;
   appointmentId?: string;
+  isPendingRecord?: boolean;
   rawDateStr?: string;
   rawTimeStr?: string;
   sessionDate: string;
@@ -677,8 +678,9 @@ export function ProntuarioView({
   };
 
   const handleSaveRecord = async (isLocked = false) => {
+    const isCreatingFromPending = Boolean(editingRecord?.isPendingRecord);
     if (
-      !editingRecord &&
+      (!editingRecord || isCreatingFromPending) &&
       !rawNotes.trim() &&
       selectedEmotions.length === 0 &&
       situacoesList.length === 0
@@ -691,7 +693,7 @@ export function ProntuarioView({
     setIsSaving(true);
     try {
       await saveClinicalRecordAction({
-        recordId: editingRecord?.id,
+        recordId: isCreatingFromPending ? undefined : editingRecord?.id,
         patientId: patient.id,
         appointmentId: editingRecord?.appointmentId || appointmentId,
         sessionDateStr,
@@ -923,8 +925,14 @@ export function ProntuarioView({
                             <h3 className="font-bold text-[#222924] text-sm">
                               Sessão de {record.sessionDate}
                             </h3>
-                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-                              Realizada
+                            <span
+                              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                                record.isPendingRecord
+                                  ? 'bg-sky-50 text-sky-800 border-sky-200'
+                                  : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                              }`}
+                            >
+                              {record.isPendingRecord ? 'Da Agenda' : 'Realizada'}
                             </span>
                           </div>
                           <div className="flex items-center gap-2 text-[11px] text-[#6B726B] mt-0.5">
@@ -950,7 +958,11 @@ export function ProntuarioView({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
-                        {record.isLocked ? (
+                        {record.isPendingRecord ? (
+                          <span className="text-[10px] font-semibold px-2 py-1 rounded-md bg-sky-50 text-sky-800 border border-sky-200">
+                            Sem Apontamentos
+                          </span>
+                        ) : record.isLocked ? (
                           <span className="text-[10px] font-semibold px-2 py-1 rounded-md bg-gray-100 text-gray-700 flex items-center gap-1">
                             <Lock className="w-3 h-3" /> Concluída
                           </span>
@@ -966,20 +978,31 @@ export function ProntuarioView({
                           className="px-3 py-1.5 rounded-xl border border-[#1F4D36]/30 bg-[#EBF3ED] hover:bg-[#1F4D36] text-[#1F4D36] hover:text-white text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs"
                         >
                           <Pencil className="w-3.5 h-3.5" />
-                          Editar / Complementar Sessão
+                          {record.isPendingRecord ? 'Fazer Apontamentos' : 'Editar / Complementar Sessão'}
                         </button>
 
-                        <button
-                          type="button"
-                          onClick={() => setDeletingRecordTarget(record)}
-                          title="Excluir esta sessão"
-                          className="px-2.5 py-1.5 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-red-600 text-xs font-bold flex items-center gap-1 transition-all"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          Excluir
-                        </button>
+                        {!record.isPendingRecord && (
+                          <button
+                            type="button"
+                            onClick={() => setDeletingRecordTarget(record)}
+                            title="Excluir esta sessão"
+                            className="px-2.5 py-1.5 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-red-600 text-xs font-bold flex items-center gap-1 transition-all"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Excluir
+                          </button>
+                        )}
                       </div>
                     </div>
+
+                    {record.isPendingRecord && (
+                      <div className="p-3.5 rounded-xl bg-[#FBF9F5] border border-dashed border-[#D6D2C9] text-xs text-[#6B726B] flex items-center justify-between gap-3">
+                        <span>
+                          Sessão já ocorrida na Agenda (sem apontamentos registrados ainda). Clique em{' '}
+                          <strong className="text-[#1F4D36]">Fazer Apontamentos</strong> para preencher esta sessão.
+                        </span>
+                      </div>
+                    )}
 
                     {/* Situações & Protocolos Bioenergéticos com Emoção + Frequência */}
                     {record.situacoes && record.situacoes.length > 0 && (
@@ -1118,22 +1141,28 @@ export function ProntuarioView({
               <div className="space-y-1">
                 <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-900">
                   <Pencil className="w-4 h-4 text-amber-700" />
-                  Editando Sessão Realizada em {editingRecord.sessionDate}
+                  {editingRecord.isPendingRecord
+                    ? `Registrando Apontamentos da Sessão de ${editingRecord.sessionDate}`
+                    : `Editando Sessão Realizada em ${editingRecord.sessionDate}`}
                 </div>
                 <p className="text-xs text-amber-800">
-                  Adicione novos protocolos/situações, complemente emoções e frequências ou ajuste as observações abaixo. Ao salvar, esta sessão será atualizada sem criar duplicidade.
+                  {editingRecord.isPendingRecord
+                    ? 'Sessão importada diretamente da sua Agenda. Preencha protocolos, emoções e observações abaixo — ao salvar, ela será vinculada automaticamente a este atendimento.'
+                    : 'Adicione novos protocolos/situações, complemente emoções e frequências ou ajuste as observações abaixo. Ao salvar, esta sessão será atualizada sem criar duplicidade.'}
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setDeletingRecordTarget(editingRecord)}
-                  className="px-3 py-1.5 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-red-600 text-xs font-bold flex items-center gap-1"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  Excluir esta Sessão
-                </button>
+                {!editingRecord.isPendingRecord && (
+                  <button
+                    type="button"
+                    onClick={() => setDeletingRecordTarget(editingRecord)}
+                    className="px-3 py-1.5 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-red-600 text-xs font-bold flex items-center gap-1"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Excluir esta Sessão
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => handleCancelEditingRecord(true)}

@@ -42,6 +42,7 @@ export default async function ProntuarioPage({
     userCtx,
     linkedAppointment,
     tonePresets,
+    pendingAppointments,
   ] = await Promise.all([
     prisma.emotion.findMany({
       orderBy: [{ title: 'asc' }],
@@ -84,6 +85,16 @@ export default async function ProntuarioPage({
       where: { tenantId: tenant.id },
       orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
     }),
+    prisma.appointment.findMany({
+      where: {
+        tenantId: tenant.id,
+        patientId: patient.id,
+        status: { notIn: ['cancelled'] },
+        scheduledAt: { lte: new Date() },
+        record: { is: null },
+      },
+      orderBy: { scheduledAt: 'desc' },
+    }),
   ]);
 
   frequencies.sort((a, b) =>
@@ -99,7 +110,7 @@ export default async function ProntuarioPage({
     }
   }
 
-  const history = records.map((r: any) => {
+  const recordsHistory = records.map((r: any) => {
     let soap = { subjective: '', objective: '', assessment: '', plan: '' };
     try {
       soap = JSON.parse(decryptText(r.soapEnc));
@@ -140,6 +151,7 @@ export default async function ProntuarioPage({
     return {
       id: r.id,
       appointmentId: r.appointmentId || undefined,
+      isPendingRecord: false,
       rawDateStr,
       rawTimeStr,
       sessionDate: new Date(r.sessionDate).toLocaleDateString('pt-BR', {
@@ -160,8 +172,46 @@ export default async function ProntuarioPage({
       price: r.appointment?.price || 0,
       appointmentNotes: r.appointment?.notes || null,
       isLocked: r.isLocked,
+      sortTimestamp: new Date(r.sessionDate).getTime(),
     };
   });
+
+  const pendingAppointmentsHistory = pendingAppointments.map((app: any) => {
+    const { dateStr: rawDateStr, timeStr: rawTimeStr } = formatAppointmentDateTime(
+      app.scheduledAt
+    );
+
+    return {
+      id: `pending_app_${app.id}`,
+      appointmentId: app.id,
+      isPendingRecord: true,
+      rawDateStr,
+      rawTimeStr,
+      sessionDate: new Date(app.scheduledAt).toLocaleDateString('pt-BR', {
+        timeZone: 'America/Sao_Paulo',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+      rawNotes: '',
+      soap: { subjective: '', objective: '', assessment: '', plan: '' },
+      emocoesTrabalhadas: [],
+      situacoes: [],
+      modality: app.modality || patient.modalityPreference || 'online',
+      sessionType: app.sessionType || patient.sessionTypePreference || 'regular',
+      status: app.status || 'scheduled',
+      price: app.price || 0,
+      appointmentNotes: app.notes || null,
+      isLocked: false,
+      sortTimestamp: new Date(app.scheduledAt).getTime(),
+    };
+  });
+
+  const history = [...recordsHistory, ...pendingAppointmentsHistory]
+    .sort((a, b) => b.sortTimestamp - a.sortTimestamp)
+    .map(({ sortTimestamp: _ts, ...rest }) => rest);
 
   const nowParts = formatAppointmentDateTime(new Date());
   const linkedParts = linkedAppointment
