@@ -229,7 +229,7 @@ export async function discoverMetaAccountsFromToken(
 async function waitForIgContainerReady(
   creationId: string,
   accessToken: string,
-  maxAttempts = 8
+  maxAttempts = 10
 ): Promise<void> {
   for (let i = 0; i < maxAttempts; i++) {
     const res = await fetch(
@@ -238,7 +238,7 @@ async function waitForIgContainerReady(
       )}`
     );
     const data = await res.json();
-    if (data?.status_code === 'FINISHED' || !data?.status_code) {
+    if (res.ok && !data?.error && (data?.status_code === 'FINISHED' || !data?.status_code)) {
       return;
     }
     if (data?.status_code === 'ERROR') {
@@ -424,14 +424,17 @@ export async function publishSocialPostNow(
         // Publica automaticamente o 1º slide nos Stories do Instagram
         if (wantIgStories && mediaUrls[0]) {
           try {
+            await new Promise((r) => setTimeout(r, 1500));
+
+            const storyCreateBody = new URLSearchParams({
+              media_type: 'STORIES',
+              image_url: mediaUrls[0],
+              access_token: accessToken,
+            });
             const storyCreateRes = await fetch(`${GRAPH_API_BASE}/${account.igUserId}/media`, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                media_type: 'STORIES',
-                image_url: mediaUrls[0],
-                access_token: accessToken,
-              }),
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+              body: storyCreateBody.toString(),
             });
             const storyCreateData = await storyCreateRes.json();
             if (!storyCreateRes.ok || !storyCreateData?.id) {
@@ -441,24 +444,40 @@ export async function publishSocialPostNow(
             }
 
             const storyCreationId = String(storyCreateData.id);
-            await waitForIgContainerReady(storyCreationId, accessToken);
+            await waitForIgContainerReady(storyCreationId, accessToken, 12);
 
-            const storyPubRes = await fetch(
-              `${GRAPH_API_BASE}/${account.igUserId}/media_publish`,
-              {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  creation_id: storyCreationId,
-                  access_token: accessToken,
-                }),
-              }
-            );
-            const storyPubData = await storyPubRes.json();
-            if (!storyPubRes.ok || !storyPubData?.id) {
-              throw new Error(
-                storyPubData?.error?.message || 'Falha ao publicar Story no Instagram.'
+            let storyPubData: any = null;
+            let lastStoryPubErr = 'Falha ao publicar Story no Instagram.';
+            for (let attempt = 0; attempt < 3; attempt++) {
+              const storyPubBody = new URLSearchParams({
+                creation_id: storyCreationId,
+                access_token: accessToken,
+              });
+              const storyPubRes = await fetch(
+                `${GRAPH_API_BASE}/${account.igUserId}/media_publish`,
+                {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                  body: storyPubBody.toString(),
+                }
               );
+              storyPubData = await storyPubRes.json();
+              if (storyPubRes.ok && storyPubData?.id) {
+                break;
+              }
+              lastStoryPubErr = storyPubData?.error?.message || lastStoryPubErr;
+              if (
+                attempt < 2 &&
+                /does not exist|not ready|not available/i.test(lastStoryPubErr)
+              ) {
+                await new Promise((r) => setTimeout(r, 2200));
+                continue;
+              }
+              throw new Error(lastStoryPubErr);
+            }
+
+            if (!storyPubData?.id) {
+              throw new Error(lastStoryPubErr);
             }
           } catch (storyErr: any) {
             errors.push(`Instagram Stories: ${storyErr?.message || 'falha inesperada'}`);
