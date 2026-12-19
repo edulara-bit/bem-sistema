@@ -151,6 +151,62 @@ export function persistPostSlideImages(params: {
   return savedPublicUrls;
 }
 
+export function persistPostStoryImage(params: {
+  tenantId: string;
+  postId: string;
+  storyImageDataUrl: string;
+  publicBaseUrl: string;
+}): string | null {
+  const match = params.storyImageDataUrl.match(/^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/);
+  if (!match) return null;
+
+  const dir = getSocialMediaStorageDir(params.tenantId, params.postId);
+  fs.mkdirSync(dir, { recursive: true });
+
+  for (const existing of fs.readdirSync(dir)) {
+    if (existing.startsWith('story-1.')) {
+      try {
+        fs.unlinkSync(path.join(dir, existing));
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
+  const fileName = `story-1.${ext}`;
+  const buffer = Buffer.from(match[2], 'base64');
+  fs.writeFileSync(path.join(dir, fileName), buffer);
+
+  const baseUrl = params.publicBaseUrl.replace(/\/+$/, '');
+  return `${baseUrl}/api/social/media/${params.postId}/${fileName}`;
+}
+
+function resolvePostStoryImageUrl(
+  tenantId: string,
+  postId: string,
+  fallbackMediaUrl: string
+): string {
+  try {
+    const dir = getSocialMediaStorageDir(tenantId, postId);
+    if (fs.existsSync(dir)) {
+      const storyFile = fs
+        .readdirSync(dir)
+        .find((f) => f === 'story-1.jpg' || f === 'story-1.png' || f === 'story-1.webp');
+      if (storyFile) {
+        const marker = `/api/social/media/${postId}/`;
+        const idx = fallbackMediaUrl.indexOf(marker);
+        if (idx !== -1) {
+          return `${fallbackMediaUrl.slice(0, idx)}${marker}${storyFile}`;
+        }
+      }
+    }
+  } catch {
+    // fallback para primeira imagem do feed
+  }
+  return fallbackMediaUrl;
+}
+
 /**
  * Descobre automaticamente as Páginas do Facebook e Contas Instagram Profissionais/Creator
  * vinculadas ao Token informado pelo consultório (independente para cada terapeuta).
@@ -426,9 +482,15 @@ export async function publishSocialPostNow(
           try {
             await new Promise((r) => setTimeout(r, 1500));
 
+            const storyImageUrl = resolvePostStoryImageUrl(
+              post.tenantId,
+              post.id,
+              mediaUrls[0]
+            );
+
             const storyCreateBody = new URLSearchParams({
               media_type: 'STORIES',
-              image_url: mediaUrls[0],
+              image_url: storyImageUrl,
               access_token: accessToken,
             });
             const storyCreateRes = await fetch(`${GRAPH_API_BASE}/${account.igUserId}/media`, {

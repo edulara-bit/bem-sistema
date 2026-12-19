@@ -1449,6 +1449,97 @@ export function RedesSociaisView({
     a.click();
   }
 
+  async function buildStoryDataUrlFromCover(
+    coverDataUrl: string,
+    fallbackBg: string,
+    fallbackPrimary: string
+  ): Promise<string | null> {
+    try {
+      const img = await new Promise<HTMLImageElement | null>((resolve) => {
+        const el = new Image();
+        el.crossOrigin = 'anonymous';
+        el.onload = () => resolve(el);
+        el.onerror = () => resolve(null);
+        el.src = coverDataUrl;
+      });
+      if (!img) return null;
+
+      const W = 1080;
+      const H = 1920;
+      const canvas = document.createElement('canvas');
+      canvas.width = W;
+      canvas.height = H;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+
+      // Amostra a cor do topo da imagem para criar um fundo contínuo sem bordas bruscas
+      let topColor = fallbackBg;
+      let bottomColor = fallbackBg;
+      try {
+        const sampleCanvas = document.createElement('canvas');
+        sampleCanvas.width = 4;
+        sampleCanvas.height = 4;
+        const sctx = sampleCanvas.getContext('2d');
+        if (sctx) {
+          sctx.drawImage(img, 0, 0, 4, 4);
+          const pTop = sctx.getImageData(0, 0, 1, 1).data;
+          const pBot = sctx.getImageData(3, 3, 1, 1).data;
+          topColor = `rgb(${pTop[0]}, ${pTop[1]}, ${pTop[2]})`;
+          bottomColor = `rgb(${pBot[0]}, ${pBot[1]}, ${pBot[2]})`;
+        }
+      } catch {
+        // usa fallback da paleta
+      }
+
+      const grad = ctx.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, topColor);
+      grad.addColorStop(0.5, fallbackBg);
+      grad.addColorStop(1, bottomColor);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+
+      // Leve brilho ambiente central
+      ctx.save();
+      ctx.globalAlpha = 0.08;
+      ctx.fillStyle = fallbackPrimary;
+      ctx.beginPath();
+      ctx.arc(W / 2, H / 2, 520, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Encaixa a arte inteira (sem cortar nada) dentro da zona segura dos Stories (9:16)
+      const maxW = 960;
+      const maxH = 1320;
+      const scale = Math.min(maxW / img.width, maxH / img.height);
+      const drawW = Math.round(img.width * scale);
+      const drawH = Math.round(img.height * scale);
+      const drawX = Math.round((W - drawW) / 2);
+      const drawY = Math.round((H - drawH) / 2);
+      const radius = 28;
+
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.16)';
+      ctx.shadowBlur = 44;
+      ctx.shadowOffsetY = 18;
+      ctx.beginPath();
+      ctx.roundRect(drawX, drawY, drawW, drawH, radius);
+      ctx.fillStyle = fallbackBg;
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(drawX, drawY, drawW, drawH, radius);
+      ctx.clip();
+      ctx.drawImage(img, drawX, drawY, drawW, drawH);
+      ctx.restore();
+
+      return canvas.toDataURL('image/jpeg', 0.92);
+    } catch {
+      return null;
+    }
+  }
+
   async function handleSaveOrPublish(actionMode: 'draft' | 'schedule' | 'publish_now') {
     setFeedback(null);
 
@@ -1477,6 +1568,23 @@ export function RedesSociaisView({
         tonePresets.find((t) => t.id === toneId)?.name || '';
       const fallbackCaptionTitle = caption.trim().split('\n')[0]?.slice(0, 52);
 
+      let storyImageDataUrl: string | null = null;
+      if (
+        channels !== 'fb_only' &&
+        layoutConfig.publishToInstagramStories !== false &&
+        freshImages[0]
+      ) {
+        const themePalette =
+          visualTheme === 'custom_brand'
+            ? THEME_PRESETS.classic_bem
+            : THEME_PRESETS[visualTheme];
+        storyImageDataUrl = await buildStoryDataUrlFromCover(
+          freshImages[0],
+          layoutConfig.customBgColor || themePalette.bg,
+          layoutConfig.customPrimaryColor || themePalette.primary
+        );
+      }
+
       const res = await fetch('/api/social/posts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1502,6 +1610,7 @@ export function RedesSociaisView({
           slides,
           layoutConfig,
           imageDataUrls: freshImages,
+          storyImageDataUrl,
           scheduledDateStr: scheduleDate,
           scheduledTimeStr: scheduleTime,
         }),

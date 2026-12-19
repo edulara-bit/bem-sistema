@@ -3,7 +3,11 @@ import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/prisma';
 import { getCurrentTenant } from '@/lib/current-tenant';
 import { getCurrentUserContext } from '@/lib/admin-guard';
-import { persistPostSlideImages, publishSocialPostNow } from '@/lib/social/meta-graph';
+import {
+  persistPostSlideImages,
+  persistPostStoryImage,
+  publishSocialPostNow,
+} from '@/lib/social/meta-graph';
 
 /**
  * Route Handler dedicado para salvar rascunhos, agendar publicações e publicar agora
@@ -126,6 +130,15 @@ export async function POST(req: NextRequest) {
       await prisma.socialPost.update({
         where: { id: savedPost.id },
         data: { mediaUrlsJson: JSON.stringify(publicUrls) },
+      });
+    }
+
+    if (typeof body.storyImageDataUrl === 'string' && body.storyImageDataUrl.startsWith('data:image/')) {
+      persistPostStoryImage({
+        tenantId: tenant.id,
+        postId: savedPost.id,
+        storyImageDataUrl: body.storyImageDataUrl,
+        publicBaseUrl,
       });
     }
 
